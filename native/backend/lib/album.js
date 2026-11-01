@@ -137,26 +137,144 @@ async function proofFor(folder, n) {
   return null
 }
 
+async function readAlbumData(file, options) {
+  try {
+    return options.data || (await readProjectSnapshot(file)).data
+  } catch (e) {
+    throw new Error(`${path.basename(file)} couldn't be read: ${e.message}`)
+  }
+}
+
+/** Where the pages saved without an id sit, which must be noted before those pages are given ids. */
+function legacyPagePositions(data) {
+  return new Set(
+    Object.entries(data.albumPages || {})
+      .filter(([, page]) => !page.id)
+      .map(([n]) => Number(n)),
+  )
+}
+
+/** Moves one edit saved under an old photo name to the photo that name now means, if that's safe. */
+function moveAliasEdit(ws, key, id, registry, conflicts, blocked) {
+  const edits = ws[key]
+  const matches = Object.entries(registry.assets).filter(
+    ([, a]) => a.kind === 'photo' && (a.legacyId === id || (a.legacyAliases || []).includes(id)),
+  )
+  if (matches.length > 1) {
+    conflicts.push({
+      kind: 'photo',
+      id,
+      reason: 'ambiguous-adjustment',
+      field: key,
+      candidates: matches.map(([assetId]) => assetId),
+    })
+    return
+  }
+  if (!matches.length) return
+  const [[target]] = matches
+  if (edits[target] !== undefined && JSON.stringify(edits[target]) !== JSON.stringify(edits[id])) {
+    blocked.add(id)
+    conflicts.push({ kind: 'photo', id, reason: 'conflicting-alias-adjustment', field: key, candidates: [target] })
+    return
+  }
+  edits[target] ??= edits[id]
+  delete edits[id]
+}
+
+/**
+ * Old per-photo adjustments cannot be assigned by an ambiguous display-name alias. Include absent
+ * registry records in the check so removing a folder cannot transfer its edits. Returns the old
+ * names whose references must stay unresolved.
+ */
+function moveAliasEdits(ws, registry, conflicts) {
+  const blocked = new Set()
+  for (const key of ['imageRotations', 'imagePlacements', 'imageAdjustments'])
+    for (const id of Object.keys(ws[key] || {}))
+      if (!registry.assets[id]) moveAliasEdit(ws, key, id, registry, conflicts, blocked)
+  return blocked
+}
+
+/** Resolves a page's photo references, noting each photo's spreads and orientation. */
+function placePhotos(page, n, album) {
+  for (const p of page.photos || []) {
+    const { asset, conflict, id } = album.blocked.has(p.id)
+      ? {}
+      : resolveReference(p, album.assets, 'photo', album.registry, album.photoIndex)
+    if (conflict) album.identityConflicts.push({ ...conflict, n })
+    if (asset) p.id = asset.id
+    else if (id) p.id = id
+    const ph = asset && album.photos[asset.id]
+    if (ph) {
+      ph.usedOn.push(n)
+      if (p.orient) ph.orient = p.orient
+    }
+  }
+}
+
+function pageTemplate(page, n, album) {
+  const tpl = page.template
+  const resolution = tpl ? resolveReference(tpl, album.catalogue, 'template', album.registry, album.templateIndex) : {}
+  if (resolution.conflict) album.identityConflicts.push({ ...resolution.conflict, n })
+  const resolved = resolution.asset || null
+  if (resolved) tpl.id = resolved.id
+  else if (resolution.id) tpl.id = resolution.id
+  return { tpl, resolved }
+}
+
+async function templateModel(tpl, resolved) {
+  if (!tpl) return null
+  return {
+    id: tpl.id,
+    name: tpl.name || null,
+    h: tpl.h ?? null,
+    v: tpl.v ?? null,
+    file: resolved ? resolved.file : null,
+    preview: await templatePreview(tpl, resolved),
+  }
+}
+
+async function spreadModel(page, n, album) {
+  const { ws, folder, file, legacyPositions, photos } = album
+  placePhotos(page, n, album)
+  const ids = (page.photos || []).map((p) => p.id)
+  const { tpl, resolved } = pageTemplate(page, n, album)
+  return {
+    id: page.id,
+    n,
+    photoIds: ids,
+    missingPhotos: ids.filter((id) => !photos[id]).length,
+    template: await templateModel(tpl, resolved),
+    proof: await proofFor(folder, n),
+    sheet: await require('./sheets').resolveSpreadSheet(ws, folder, legacyPositions.has(n) ? null : page.id, n, file),
+    edited: Boolean((ws.pageOverlays || {})[n] || (ws.pageLayerEdits || {})[n] || (ws.pageBackgrounds || {})[n]),
+  }
+}
+
+/**
+ * The user's turn (0, 90, 180, 270, clockwise), and the orientation of a photo no spread
+ * recorded: from the thumbnail's size and that turn.
+ */
+function finishPhoto(ph, ws) {
+  ph.rotation = (((Number((ws.imageRotations || {})[ph.id]) || 0) % 360) + 360) % 360
+  ph.placement = (ws.imagePlacements || {})[ph.id] || null
+  ph.adjust = (ws.imageAdjustments || {})[ph.id] || null
+  if (ph.orient || !ph.width || !ph.height) return
+  const quarter = ph.rotation === 90 || ph.rotation === 270
+  const landscape = ph.width >= ph.height
+  ph.orient = landscape !== quarter ? 'h' : 'v'
+}
+
 /**
  * @param {{path: string}} params  a project folder (or a legacy .json file)
  */
 async function openAlbum({ path: projectPath }, options = {}) {
   if (!projectPath) throw new Error('missing `path`')
   const { file, folder } = await locateProject(projectPath)
-  let data
-  try {
-    data = options.data || (await readProjectSnapshot(file)).data
-  } catch (e) {
-    throw new Error(`${path.basename(file)} couldn't be read: ${e.message}`)
-  }
+  const data = await readAlbumData(file, options)
   migrateProject(data)
   const ws = data.workspace || data
   const registry = registryOf(data)
-  const legacyPositions = new Set(
-    Object.entries(data.albumPages || {})
-      .filter(([, page]) => !page.id)
-      .map(([n]) => Number(n)),
-  )
+  const legacyPositions = legacyPagePositions(data)
   // Read-only opens derive repeatable legacy IDs; a subsequent atomic edit persists them.
   ensureSpreadIds(data, { seed: file })
   const pages = data.albumPages || {}
@@ -183,101 +301,27 @@ async function openAlbum({ path: projectPath }, options = {}) {
     dimensions: false,
     onConflict: (conflict) => identityConflicts.push(conflict),
   })
-  const photoIndex = referenceIndex(assets, 'photo', registry)
-  const templateIndex = referenceIndex(catalogue, 'template', registry)
-  const blockedAliases = new Set()
-  // Old per-photo adjustments cannot be assigned by an ambiguous display-name alias. Include
-  // absent registry records in the check so removing a folder cannot transfer its edits.
-  for (const key of ['imageRotations', 'imagePlacements', 'imageAdjustments']) {
-    const edits = ws[key] || {}
-    for (const id of Object.keys(edits)) {
-      if (registry.assets[id]) continue
-      const matches = Object.entries(registry.assets).filter(
-        ([, a]) => a.kind === 'photo' && (a.legacyId === id || (a.legacyAliases || []).includes(id)),
-      )
-      if (matches.length === 1) {
-        if (edits[matches[0][0]] !== undefined && JSON.stringify(edits[matches[0][0]]) !== JSON.stringify(edits[id])) {
-          blockedAliases.add(id)
-          identityConflicts.push({
-            kind: 'photo',
-            id,
-            reason: 'conflicting-alias-adjustment',
-            field: key,
-            candidates: [matches[0][0]],
-          })
-          continue
-        }
-        edits[matches[0][0]] ??= edits[id]
-        delete edits[id]
-      } else if (matches.length > 1)
-        identityConflicts.push({
-          kind: 'photo',
-          id,
-          reason: 'ambiguous-adjustment',
-          field: key,
-          candidates: matches.map(([assetId]) => assetId),
-        })
-    }
+  const album = {
+    file,
+    folder,
+    ws,
+    registry,
+    legacyPositions,
+    assets,
+    photos,
+    catalogue,
+    identityConflicts,
+    photoIndex: referenceIndex(assets, 'photo', registry),
+    templateIndex: referenceIndex(catalogue, 'template', registry),
+    blocked: moveAliasEdits(ws, registry, identityConflicts),
   }
 
-  const rotations = ws.imageRotations || {}
-  const placements = ws.imagePlacements || {}
-  const adjustments = ws.imageAdjustments || {}
   const spreads = []
   for (let n = 1; n <= spreadCount; n++) {
     const page = pages[n] || pages[String(n)] || { photos: [], template: null }
-    for (const p of page.photos || []) {
-      const { asset, conflict, id } = blockedAliases.has(p.id)
-        ? {}
-        : resolveReference(p, assets, 'photo', registry, photoIndex)
-      if (conflict) identityConflicts.push({ ...conflict, n })
-      if (asset) p.id = asset.id
-      else if (id) p.id = id
-      const ph = asset && photos[asset.id]
-      if (ph) {
-        ph.usedOn.push(n)
-        if (p.orient) ph.orient = p.orient
-      }
-    }
-    const ids = (page.photos || []).map((p) => p.id)
-    const tpl = page.template
-    const resolution = tpl ? resolveReference(tpl, catalogue, 'template', registry, templateIndex) : {}
-    if (resolution.conflict) identityConflicts.push({ ...resolution.conflict, n })
-    const resolved = resolution.asset || null
-    if (resolved) tpl.id = resolved.id
-    else if (resolution.id) tpl.id = resolution.id
-    spreads.push({
-      id: page.id,
-      n,
-      photoIds: ids,
-      missingPhotos: ids.filter((id) => !photos[id]).length,
-      template: tpl
-        ? {
-            id: tpl.id,
-            name: tpl.name || null,
-            h: tpl.h ?? null,
-            v: tpl.v ?? null,
-            file: resolved ? resolved.file : null,
-            preview: await templatePreview(tpl, resolved),
-          }
-        : null,
-      proof: await proofFor(folder, n),
-      sheet: await require('./sheets').resolveSpreadSheet(ws, folder, legacyPositions.has(n) ? null : page.id, n, file),
-      edited: Boolean((ws.pageOverlays || {})[n] || (ws.pageLayerEdits || {})[n] || (ws.pageBackgrounds || {})[n]),
-    })
+    spreads.push(await spreadModel(page, n, album))
   }
-
-  // The user's turn (0, 90, 180, 270, clockwise), and the orientation of photos no spread
-  // recorded: from the thumbnail's size and that turn.
-  for (const ph of Object.values(photos)) {
-    ph.rotation = (((Number(rotations[ph.id]) || 0) % 360) + 360) % 360
-    ph.placement = placements[ph.id] || null
-    ph.adjust = adjustments[ph.id] || null
-    if (ph.orient || !ph.width || !ph.height) continue
-    const quarter = ph.rotation === 90 || ph.rotation === 270
-    const landscape = ph.width >= ph.height
-    ph.orient = landscape !== quarter ? 'h' : 'v'
-  }
+  for (const ph of Object.values(photos)) finishPhoto(ph, ws)
 
   const used = Object.values(photos).filter((p) => p.usedOn.length).length
   return {

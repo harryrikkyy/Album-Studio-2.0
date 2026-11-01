@@ -3,9 +3,6 @@
     "complexity": 1,
     "max-len": 2
   },
-  "native/backend/lib/album.js": {
-    "complexity": 1
-  },
   "native/backend/lib/color.js": {
     "max-len": 1
   },
