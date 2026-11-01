@@ -801,6 +801,89 @@ test('two photos of one file are decoded once', async (t) => {
   assert.equal(reads, 1)
 })
 
+// The export check runs on every visit to Deliver, and a full decode is most of its half a minute.
+test('a photo proved by one check is not decoded by the next, and reports the same', async (t) => {
+  const f = await fixture(t)
+  await sharp(fs.readFileSync(f.original)).withMetadata({ orientation: 6 }).jpeg().toFile(`${f.original}.new`)
+  fs.renameSync(`${f.original}.new`, f.original)
+  const real = sharp
+  let decodes = 0
+  const counted = {
+    getSharp: () => (input, options) => {
+      const pipeline = real(input, options)
+      const stats = pipeline.stats.bind(pipeline)
+      pipeline.stats = async () => (decodes++, stats())
+      return pipeline
+    },
+  }
+  const { check } = watched({ '../../../src/sharp_config': counted })
+  const first = await check(f, { phase: 'export' })
+  assert.deepEqual(await check(f, { phase: 'export' }), first)
+  assert.equal(decodes, 1)
+  assert.equal(measured(first).sourcePpi, measured(await run(f, { phase: 'export' })).sourcePpi)
+})
+
+test('a photo whose bytes change is decoded again', async (t) => {
+  const f = await fixture(t)
+  let reads = 0
+  const { check } = watched({
+    '../../../src/sharp_config': reading({ width: 800, height: 600 }, () => reads++),
+  })
+  assert.deepEqual(codes(await check(f)), [])
+  await sharp(fs.readFileSync(f.original)).jpeg({ quality: 40 }).toFile(`${f.original}.new`)
+  fs.renameSync(`${f.original}.new`, f.original)
+  assert.deepEqual(codes(await check(f)), [])
+  assert.equal(reads, 2)
+})
+
+test('a photo that fails to decode is tried again by the next check', async (t) => {
+  const f = await fixture(t)
+  let tries = 0
+  const flaky = {
+    getSharp: () => () => ({
+      metadata: async () => ({ width: 800, height: 600 }),
+      stats: async () => {
+        if (++tries === 1) throw new Error('Bad JPEG')
+        return {}
+      },
+    }),
+  }
+  const { check } = watched({ '../../../src/sharp_config': flaky })
+  assert.deepEqual(messages(await check(f)), ['Spread 1: Original cannot be fully decoded (Bad JPEG).'])
+  assert.deepEqual(codes(await check(f)), [])
+  assert.equal(tries, 2)
+})
+
+test('the remembered sizes start again at their limit, so a long session can’t fill up', async () => {
+  const fresh = loadPrivate('../lib/preflight.js', {
+    names: ['decodedSize', 'decodedSizes', 'DECODED_SIZES'],
+    stubs: {
+      './cache': { ...cache, readVerifiedBuffer: async () => Buffer.alloc(0) },
+      '../../../src/sharp_config': reading({ width: 800, height: 600 }),
+    },
+  }).__private
+  assert.ok(fresh.DECODED_SIZES >= 6000, 'a limit below an album’s photos would start again on every check')
+  for (let n = 0; n < fresh.DECODED_SIZES; n++) await fresh.decodedSize({ file: 'x', digest: `d${n}` })
+  assert.equal(fresh.decodedSizes.size, fresh.DECODED_SIZES)
+  await fresh.decodedSize({ file: 'x', digest: 'd0' })
+  assert.equal(fresh.decodedSizes.size, fresh.DECODED_SIZES, 'a size already held adds nothing')
+  await fresh.decodedSize({ file: 'x', digest: 'one more' })
+  assert.equal(fresh.decodedSizes.size, 1)
+})
+
+test('a developed photo is still looked for on every check', async (t) => {
+  const f = await fixture(t)
+  let looks = 0
+  const counted = {
+    ...raw,
+    placeableEvidence: (...args) => (looks++, raw.placeableEvidence(...args)),
+  }
+  const { check } = watched({ './raw': counted })
+  assert.deepEqual(codes(await check(f)), [])
+  assert.deepEqual(codes(await check(f)), [])
+  assert.equal(looks, 2)
+})
+
 test('at export, only the source resolution is claimed, and the report says so', async (t) => {
   const f = await fixture(t)
   const report = await run(f, { phase: 'export' })

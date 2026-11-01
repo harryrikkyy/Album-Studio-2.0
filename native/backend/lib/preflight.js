@@ -347,6 +347,24 @@ function checkAdjustments(sp, adjust, { fail }) {
 }
 
 /** A photo's upright size, from a full decode of its verified revision. */
+// Upright sizes by the digest of the bytes decoded. A full decode is most of the export check, which
+// runs on every visit to Deliver, and the same bytes decode the same way. A failed decode isn't kept.
+const decodedSizes = new Map()
+const DECODED_SIZES = 20000
+
+async function decodedSize({ file, digest }) {
+  if (!decodedSizes.has(digest)) {
+    const input = await readVerifiedBuffer(file, digest)
+    const pipeline = sharp()(input, { failOn: 'warning', limitInputPixels: 134217728 })
+    const m = await pipeline.metadata()
+    await pipeline.stats()
+    const turn = [5, 6, 7, 8].includes(m.orientation)
+    if (decodedSizes.size >= DECODED_SIZES) decodedSizes.clear()
+    decodedSizes.set(digest, { w: turn ? m.height : m.width, h: turn ? m.width : m.height })
+  }
+  return decodedSizes.get(digest)
+}
+
 async function photoDimensions(photo, id, inputValues, { album, ws, photoCache }) {
   const expected = inputValues[2].find((v) => v[0] === id)
   if (!expected || expected[1] !== photo.original)
@@ -359,12 +377,7 @@ async function photoDimensions(photo, id, inputValues, { album, ws, photoCache }
     )
     if (developed.sourceKey !== photoKey)
       throw new Error('The original changed before its print metadata could be verified.')
-    const input = await readVerifiedBuffer(developed.file, developed.digest)
-    const pipeline = sharp()(input, { failOn: 'warning', limitInputPixels: 134217728 })
-    const m = await pipeline.metadata()
-    await pipeline.stats()
-    const turn = [5, 6, 7, 8].includes(m.orientation)
-    photoCache.set(photoKey, { w: turn ? m.height : m.width, h: turn ? m.width : m.height })
+    photoCache.set(photoKey, await decodedSize(developed))
   }
   const meta = photoCache.get(photoKey)
   if (![meta.w, meta.h].every((v) => Number.isFinite(v) && v > 0)) throw new Error('Invalid source dimensions.')
