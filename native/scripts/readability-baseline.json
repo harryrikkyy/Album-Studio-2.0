@@ -36,9 +36,6 @@
   "native/backend/lib/sheets.js": {
     "max-len": 1
   },
-  "native/backend/lib/source_roots.js": {
-    "complexity": 1
-  },
   "native/backend/lib/storage.js": {
     "max-len": 2
   },
