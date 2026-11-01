@@ -20,6 +20,12 @@ const { ensureThumbnails, surveyFolder } = require('./thumbs')
 // eslint-disable-next-line no-control-regex -- control characters are exactly what a folder name can't hold
 const BAD_NAME = /[/:\\\u0000-\u001f]/
 
+const isFolder = (p) =>
+  fs.promises.stat(p).then(
+    (s) => s.isDirectory(),
+    () => false,
+  )
+
 /** What is in each folder: photos, RAWs, thumbnails still to make, a few thumbnails to show. */
 async function inspectFolders({ paths }) {
   if (!Array.isArray(paths)) throw new Error('missing `paths`')
@@ -73,10 +79,7 @@ async function inspectCollections({ paths }) {
   if (!Array.isArray(paths)) throw new Error('missing `paths`')
   return Promise.all(
     paths.map(async (p) => {
-      const exists = await fs.promises.stat(p).then(
-        (s) => s.isDirectory(),
-        () => false,
-      )
+      const exists = await isFolder(p)
       return {
         path: p,
         name: path.basename(p),
@@ -99,25 +102,18 @@ function suggestAlbum({ photoFolders }) {
 
 let creating = null
 
-/**
- * Create an album. Thumbnails first (progress as `album.creating` events), then the project,
- * then (optionally) a first plan of `spreads` spreads.
- * @param {{ name: string, parent: string, photoFolders: string[], templateCollections: string[],
- *   outputFolder?: string|null, autoFill?: { desiredSheets: number, chronological?: boolean } | null }} p
- * @param {{ emit: (event: string, data: object) => void }} ctx
- */
-async function createAlbum(p, { emit }) {
-  validateCreateInput(p)
-  if (creating) throw new Error('An album is already being created.')
+function albumName(p) {
   const name = String(p.name || '').trim()
   if (!name) throw new Error('Give the album a name.')
   if (BAD_NAME.test(name) || name === '.' || name === '..') throw new Error('An album name can’t contain / : or \\.')
+  return name
+}
+
+/** Everything that can refuse a new album before work starts, in the order the user hears about it. */
+async function checkNewAlbum(p) {
+  const name = albumName(p)
   if (!p.parent) throw new Error('Choose where to save the album.')
-  const parentOk = await fs.promises.stat(p.parent).then(
-    (s) => s.isDirectory(),
-    () => false,
-  )
-  if (!parentOk) throw new Error(`The folder ${p.parent} isn’t there. The drive may be disconnected.`)
+  if (!(await isFolder(p.parent))) throw new Error(`The folder ${p.parent} isn’t there. The drive may be disconnected.`)
   const folder = path.join(p.parent, name)
   if (
     await fs.promises.access(path.join(folder, 'project.json')).then(
@@ -130,111 +126,114 @@ async function createAlbum(p, { emit }) {
   const photoFolders = [...new Set(p.photoFolders || [])]
   if (!photoFolders.length) throw new Error('Add at least one photo folder.')
   for (const f of photoFolders) {
-    if (
-      !(await fs.promises.stat(f).then(
-        (s) => s.isDirectory(),
-        () => false,
-      ))
-    )
-      throw new Error(`The photo folder ${f} isn’t there.`)
+    if (!(await isFolder(f))) throw new Error(`The photo folder ${f} isn’t there.`)
     if (path.resolve(f) === path.resolve(folder))
       throw new Error('The album can’t be saved inside its own photo folder with the same name.')
   }
   const collections = [...new Set(p.templateCollections || [])]
   if (p.autoFill && !collections.length) throw new Error('Auto-fill needs at least one template collection.')
+  return { folder, photoFolders, collections }
+}
 
+/** Thumbnails, folder by folder, with progress as `album.creating` events; returns the failures. */
+async function makeThumbnails(photoFolders, emit, job) {
+  const failures = []
+  for (const [i, f] of photoFolders.entries()) {
+    const stage = { stage: 'thumbs', folder: path.basename(f), index: i + 1, folders: photoFolders.length }
+    emit('album.creating', { ...stage, done: 0, total: 0 })
+    const r = await ensureThumbnails(f, (pr) => emit('album.creating', { ...stage, ...pr }), job)
+    failures.push(...r.failed)
+  }
+  return failures
+}
+
+/** The project as the Electron app writes it. */
+function newProject(photoFolders, collections, outputFolder) {
+  return {
+    version: 1,
+    savedAt: new Date().toISOString(),
+    workspace: {
+      imageTokens: photoFolders,
+      templateTokens: collections,
+      wallpaperTokens: [],
+      pngTokens: [],
+      maskTokens: [],
+      highResTokens: [],
+      wpHighResTokens: [],
+      imageRotations: {},
+      imageAdjustments: {},
+      imagePlacements: {},
+      pageOverlays: {},
+      pageBackgrounds: {},
+      pageLayerEdits: {},
+      outputToken: outputFolder,
+    },
+    albumPages: { 1: { id: newSpreadId(), photos: [], template: null } },
+    totalActivePages: 1,
+    renderHashes: {},
+  }
+}
+
+/** Writes project.json whole, or leaves nothing behind. */
+async function publishProject(folder, project) {
+  const temporary = path.join(folder, `.project-${crypto.randomUUID()}.json`)
+  let handle
+  try {
+    handle = await fs.promises.open(temporary, 'wx', 0o600)
+    await handle.writeFile(JSON.stringify(project, null, 2))
+    await handle.sync()
+    await handle.close()
+    handle = null
+    // Another creator can publish after the initial existence check while thumbnails are
+    // being made. Publication must atomically refuse its project rather than replace it.
+    await exclusiveRename.renameExclusive(temporary, path.join(folder, 'project.json'))
+  } finally {
+    if (handle) await handle.close()
+    await fs.promises.unlink(temporary).catch(() => {})
+  }
+}
+
+/** A first plan, when one was asked for; returns its report. */
+async function firstPlan(folder, autoFill, emit) {
+  if (!autoFill) return null
+  emit('album.creating', { stage: 'plan', spreads: autoFill.desiredSheets })
+  const r = await updateAlbum({
+    album: folder,
+    ops: [
+      {
+        op: 'autoFill',
+        mode: 'desired',
+        desiredSheets: autoFill.desiredSheets,
+        chronological: autoFill.chronological !== false,
+      },
+    ],
+  })
+  return r.report
+}
+
+/**
+ * Create an album. Thumbnails first (progress as `album.creating` events), then the project,
+ * then (optionally) a first plan of `spreads` spreads.
+ * @param {{ name: string, parent: string, photoFolders: string[], templateCollections: string[],
+ *   outputFolder?: string|null, autoFill?: { desiredSheets: number, chronological?: boolean } | null }} p
+ * @param {{ emit: (event: string, data: object) => void }} ctx
+ */
+async function createAlbum(p, { emit }) {
+  validateCreateInput(p)
+  if (creating) throw new Error('An album is already being created.')
+  const { folder, photoFolders, collections } = await checkNewAlbum(p)
   const job = { cancelled: false }
   creating = job
   try {
-    // 1. Thumbnails, folder by folder.
-    const thumbFailures = []
-    for (let i = 0; i < photoFolders.length; i++) {
-      const f = photoFolders[i]
-      emit('album.creating', {
-        stage: 'thumbs',
-        folder: path.basename(f),
-        index: i + 1,
-        folders: photoFolders.length,
-        done: 0,
-        total: 0,
-      })
-      const r = await ensureThumbnails(
-        f,
-        (pr) =>
-          emit('album.creating', {
-            stage: 'thumbs',
-            folder: path.basename(f),
-            index: i + 1,
-            folders: photoFolders.length,
-            ...pr,
-          }),
-        job,
-      )
-      thumbFailures.push(...r.failed)
-    }
-
-    // 2. The project, as the Electron app writes it.
+    const thumbFailures = await makeThumbnails(photoFolders, emit, job)
     emit('album.creating', { stage: 'project' })
     const outputFolder = p.outputFolder || path.join(folder, 'exports')
     await fs.promises.mkdir(path.join(folder, 'proofs'), { recursive: true })
     await fs.promises.mkdir(outputFolder, { recursive: true })
-    const project = {
-      version: 1,
-      savedAt: new Date().toISOString(),
-      workspace: {
-        imageTokens: photoFolders,
-        templateTokens: collections,
-        wallpaperTokens: [],
-        pngTokens: [],
-        maskTokens: [],
-        highResTokens: [],
-        wpHighResTokens: [],
-        imageRotations: {},
-        imageAdjustments: {},
-        imagePlacements: {},
-        pageOverlays: {},
-        pageBackgrounds: {},
-        pageLayerEdits: {},
-        outputToken: outputFolder,
-      },
-      albumPages: { 1: { id: newSpreadId(), photos: [], template: null } },
-      totalActivePages: 1,
-      renderHashes: {},
-    }
+    const project = newProject(photoFolders, collections, outputFolder)
     validateProject(project)
-    const temporary = path.join(folder, `.project-${crypto.randomUUID()}.json`)
-    let handle
-    try {
-      handle = await fs.promises.open(temporary, 'wx', 0o600)
-      await handle.writeFile(JSON.stringify(project, null, 2))
-      await handle.sync()
-      await handle.close()
-      handle = null
-      // Another creator can publish after the initial existence check while thumbnails are
-      // being made. Publication must atomically refuse its project rather than replace it.
-      await exclusiveRename.renameExclusive(temporary, path.join(folder, 'project.json'))
-    } finally {
-      if (handle) await handle.close()
-      await fs.promises.unlink(temporary).catch(() => {})
-    }
-
-    // 3. A first plan.
-    let report = null
-    if (p.autoFill) {
-      emit('album.creating', { stage: 'plan', spreads: p.autoFill.desiredSheets })
-      const r = await updateAlbum({
-        album: folder,
-        ops: [
-          {
-            op: 'autoFill',
-            mode: 'desired',
-            desiredSheets: p.autoFill.desiredSheets,
-            chronological: p.autoFill.chronological !== false,
-          },
-        ],
-      })
-      report = r.report
-    }
+    await publishProject(folder, project)
+    const report = await firstPlan(folder, p.autoFill, emit)
     const album = await migrateAlbum({ album: folder })
     await rememberAlbum(album)
     return { album, report, thumbFailures: thumbFailures.slice(0, 20), thumbFailed: thumbFailures.length }
@@ -261,13 +260,7 @@ async function setAlbumFolders(p, { emit }) {
     const added = p.photoFolders.filter((f) => !known.has(f))
     for (let i = 0; i < added.length; i++) {
       const f = added[i]
-      if (
-        !(await fs.promises.stat(f).then(
-          (st) => st.isDirectory(),
-          () => false,
-        ))
-      )
-        throw new Error(`The photo folder ${f} isn’t there.`)
+      if (!(await isFolder(f))) throw new Error(`The photo folder ${f} isn’t there.`)
       emit('album.folders', {
         stage: 'thumbs',
         folder: path.basename(f),

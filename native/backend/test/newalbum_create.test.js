@@ -80,6 +80,7 @@ const refusals = [
   ['a control character', () => ({ name: 'a\u0001b' }), NAME],
   ['no parent', () => ({ parent: undefined }), 'Choose where to save the album.'],
   ['an empty parent', () => ({ parent: '' }), 'Choose where to save the album.'],
+  ['a parent that isn’t a path', () => ({ parent: 5 }), 'The folder 5 isn’t there. The drive may be disconnected.'],
   [
     'a parent that has gone',
     (h) => ({ parent: path.join(h.root, 'gone') }),
