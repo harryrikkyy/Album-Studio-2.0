@@ -169,6 +169,78 @@ const patchDoc = async (userKey, fields, mask, { updateTime, headers } = {}) =>
 
 // ── The subscription check ─────────────────────────────────────────────────
 
+/** Why this record can't open the app on this machine; null when it can. */
+function recordProblem(doc, machine) {
+  const f = doc?.fields
+  if (!f?.activated?.booleanValue || !f.expiresOn?.timestampValue) return { reason: 'not_activated' }
+  const expiresAt = Date.parse(f.expiresOn.timestampValue)
+  if (!Number.isFinite(expiresAt) || expiresAt <= deps.now()) return { reason: 'expired' }
+  const bound = f.machineId?.stringValue
+  if (bound && bound !== machine)
+    return { reason: 'wrong_machine', extra: { machineName: f.machineName?.stringValue || '' } }
+  return null
+}
+
+// Neither an HTTP error nor a lost/unconfirmed write is a successful binding. The
+// authoritative reread must still identify this device before saving offline access.
+const confirmsMachine = (written, confirmed, machine) =>
+  written?.ok &&
+  written.body?.fields?.machineId?.stringValue === machine &&
+  confirmed?.fields?.machineId?.stringValue === machine
+
+/**
+ * A machine is bound on first use. Returns the record as reread, or `denied` with the refusal.
+ * @returns {Promise<{ doc?: any, denied?: ReturnType<typeof blocked> }>}
+ */
+async function bindMachine(userKey, doc, machine, headers, { deny, expectedGeneration }) {
+  // Compare the exact version read: two devices claiming an empty record cannot both
+  // succeed, even if a deployed rule accidentally permits overwriting a machine id.
+  if (!doc.updateTime) return { denied: deny('machine_binding_failed') }
+  const written = await patchDoc(
+    userKey,
+    { machineId: { stringValue: machine }, machineName: { stringValue: os.hostname() } },
+    ['machineId', 'machineName'],
+    { updateTime: doc.updateTime, headers },
+  )
+  requireGeneration(expectedGeneration)
+  const reread = await responseJson(FIRESTORE + firestorePath(`/users/${userKey}`), { headers })
+  requireGeneration(expectedGeneration)
+  if (!reread?.ok) return { denied: deny('machine_binding_failed') }
+  const confirmed = reread.body
+  const issue = confirmed ? recordProblem(confirmed, machine) : null
+  if (issue) return { denied: deny(issue.reason, issue.extra) }
+  if (!confirmsMachine(written, confirmed, machine)) return { denied: deny('machine_binding_failed') }
+  return { doc: confirmed }
+}
+
+/** The record decides: refused, or allowed with the licence saved for offline use. */
+async function allowedOnline(doc, { userKey, headers, machine, email }, check) {
+  const issue = recordProblem(doc, machine)
+  if (issue) return check.deny(issue.reason, issue.extra)
+  let record = doc
+  if (!doc.fields.machineId?.stringValue) {
+    const bound = await bindMachine(userKey, doc, machine, headers, check)
+    if (bound.denied) return bound.denied
+    record = bound.doc
+  }
+  const f = record.fields
+  const expiresOn = f.expiresOn.timestampValue
+  // A signed record carries the exact signed strings, which licenseFromRecord saves. An
+  // unsigned record opens the app online only: saveLicense keeps no offline licence without
+  // a signature.
+  requireGeneration(check.expectedGeneration)
+  licence.saveLicense(licence.licenseFromRecord(f, email, machine))
+  return allowed(email, f.name?.stringValue, licence.getDaysRemaining(expiresOn), false, Date.parse(expiresOn))
+}
+
+function allowedOffline(machine, email, { deny }) {
+  const saved = licence.validateOfflineLicense(machine, email)
+  // Match the existing offline policy, which requires at least one whole day remaining.
+  const deadline = saved.allowed ? Date.parse(licence.loadLicense()?.expiresOn) - 24 * 3600 * 1000 : NaN
+  if (saved.allowed && (!Number.isFinite(deadline) || deadline <= deps.now())) return deny('expired')
+  return saved.allowed ? allowed(saved.email, '', saved.daysLeft, true, deadline) : blocked(saved.reason, email)
+}
+
 /**
  * Online first: the Firestore record decides (activated, not expired, this machine; a machine is
  * bound on first use) and the licence is saved for offline use. Only when the record can't be
@@ -180,16 +252,7 @@ async function verify(email, expectedGeneration = generation) {
     licence.clearLicense()
     return blocked(reason, email, extra)
   }
-  const problem = (doc, machine) => {
-    const f = doc?.fields
-    if (!f?.activated?.booleanValue || !f.expiresOn?.timestampValue) return { reason: 'not_activated' }
-    const expiresAt = Date.parse(f.expiresOn.timestampValue)
-    if (!Number.isFinite(expiresAt) || expiresAt <= deps.now()) return { reason: 'expired' }
-    const bound = f.machineId?.stringValue
-    if (bound && bound !== machine)
-      return { reason: 'wrong_machine', extra: { machineName: f.machineName?.stringValue || '' } }
-    return null
-  }
+  const check = { deny, expectedGeneration }
   try {
     const machine = await deps.machineId()
     requireGeneration(expectedGeneration)
@@ -205,56 +268,10 @@ async function verify(email, expectedGeneration = generation) {
       : null
     requireGeneration(expectedGeneration)
     if (read && !read.ok) return deny('not_activated')
-    let doc = read?.body ?? null
-
-    if (doc && doc.fields) {
-      let issue = problem(doc, machine)
-      if (issue) return deny(issue.reason, issue.extra)
-      if (!doc.fields.machineId?.stringValue) {
-        // Compare the exact version read: two devices claiming an empty record cannot both
-        // succeed, even if a deployed rule accidentally permits overwriting a machine id.
-        if (!doc.updateTime) return deny('machine_binding_failed')
-        const written = await patchDoc(
-          userKey,
-          { machineId: { stringValue: machine }, machineName: { stringValue: os.hostname() } },
-          ['machineId', 'machineName'],
-          { updateTime: doc.updateTime, headers },
-        )
-        requireGeneration(expectedGeneration)
-        const reread = await responseJson(FIRESTORE + firestorePath(`/users/${userKey}`), { headers })
-        requireGeneration(expectedGeneration)
-        if (!reread?.ok) return deny('machine_binding_failed')
-        const confirmed = reread.body
-        issue = confirmed ? problem(confirmed, machine) : null
-        if (issue) return deny(issue.reason, issue.extra)
-        // Neither an HTTP error nor a lost/unconfirmed write is a successful binding. The
-        // authoritative reread must still identify this device before saving offline access.
-        if (
-          !written?.ok ||
-          written.body?.fields?.machineId?.stringValue !== machine ||
-          confirmed?.fields?.machineId?.stringValue !== machine
-        ) {
-          return deny('machine_binding_failed')
-        }
-        doc = confirmed
-      }
-      const f = doc.fields
-      const expiresOn = f.expiresOn.timestampValue
-      // A signed record carries the exact signed strings, which licenseFromRecord saves. An
-      // unsigned record opens the app online only: saveLicense keeps no offline licence without
-      // a signature.
-      requireGeneration(expectedGeneration)
-      licence.saveLicense(licence.licenseFromRecord(f, email, machine))
-      return allowed(email, f.name?.stringValue, licence.getDaysRemaining(expiresOn), false, Date.parse(expiresOn))
-    }
-    // The read worked but there is no record: not activated (not "offline").
-    if (doc !== null) return deny('not_activated')
-
-    const saved = licence.validateOfflineLicense(machine, email)
-    // Match the existing offline policy, which requires at least one whole day remaining.
-    const deadline = saved.allowed ? Date.parse(licence.loadLicense()?.expiresOn) - 24 * 3600 * 1000 : NaN
-    if (saved.allowed && (!Number.isFinite(deadline) || deadline <= deps.now())) return deny('expired')
-    return saved.allowed ? allowed(saved.email, '', saved.daysLeft, true, deadline) : blocked(saved.reason, email)
+    const doc = read?.body ?? null
+    if (doc === null) return allowedOffline(machine, email, check)
+    // The read worked, so a reply with no record means not activated, not offline.
+    return await allowedOnline(doc, { userKey, headers, machine, email }, check)
   } catch (e) {
     if (generation !== expectedGeneration) return current || signedOut()
     return blocked('error', email, { message: e.message })
