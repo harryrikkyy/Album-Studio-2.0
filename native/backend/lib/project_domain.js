@@ -175,6 +175,65 @@ function validateIdentity(identity) {
   return identity
 }
 
+function checkSpreadId(page, key, spreadIds) {
+  if (page.id === undefined || page.id === null || page.id === '') return
+  if (
+    typeof page.id !== 'string' ||
+    page.id.length > 200 ||
+    !/^spread_[a-zA-Z0-9_-]+$/.test(page.id) ||
+    spreadIds.has(page.id)
+  )
+    throw invalid(`albumPages.${key}.id`, 'invalid or duplicate spread identity')
+  spreadIds.add(page.id)
+}
+function checkPagePhoto(photo, field) {
+  object(photo, field)
+  identifier(photo.id, `${field}.id`)
+  if (photo.orient !== undefined && !['h', 'v'].includes(photo.orient))
+    throw invalid(`${field}.orient`, 'expected h or v')
+  if (photo.url !== undefined && photo.url !== '') string(photo.url, `${field}.url`)
+}
+function checkPageTemplate(template, key, set) {
+  object(template, `albumPages.${key}.template`)
+  identifier(template.id, `albumPages.${key}.template.id`)
+  for (const field of ['h', 'v'])
+    if (template[field] !== undefined && template[field] !== null)
+      set(
+        template,
+        field,
+        integer(template[field], `albumPages.${key}.template.${field}`, 0, LIMITS.PHOTOS_PER_SPREAD, true),
+      )
+}
+/** One spread's rules, in order; `tally` carries what spreads share: the last page, references and ids. */
+function inspectPage(key, pages, tally, set) {
+  if (!/^[1-9]\d*$/.test(key)) throw invalid(`albumPages.${key}`, 'expected a positive page-number key')
+  tally.highest = Math.max(tally.highest, integer(Number(key), `albumPages.${key}`, 1, LIMITS.SPREADS))
+  const page = object(pages[key], `albumPages.${key}`),
+    photos = page.photos == null ? [] : page.photos
+  checkSpreadId(page, key, tally.spreadIds)
+  array(photos, `albumPages.${key}.photos`, LIMITS.PHOTOS_PER_SPREAD)
+  tally.references += photos.length
+  if (tally.references > LIMITS.PHOTO_REFERENCES)
+    throw invalid(
+      'albumPages photos',
+      `exceeds the supported ${LIMITS.PHOTO_REFERENCES}-reference limit`,
+      'PROJECT_LIMIT',
+    )
+  for (const [i, photo] of photos.entries()) checkPagePhoto(photo, `albumPages.${key}.photos[${i}]`)
+  if (page.template != null) checkPageTemplate(page.template, key, set)
+  if (page.photos == null) set(page, 'photos', photos)
+}
+function inspectWorkspace(workspace, set) {
+  for (const key of FOLDERS) if (workspace[key] != null) folders(workspace[key], key)
+  if (workspace.outputToken != null) absolute(workspace.outputToken, 'outputToken')
+  for (const key of MAPS) if (workspace[key] !== undefined) map(workspace[key], key)
+  edits(workspace)
+  if (workspace.identity !== undefined) {
+    validateIdentity(workspace.identity)
+    set(workspace.identity, 'version', 1)
+  }
+}
+
 /** Accept legacy version-zero/missing and explicit digit strings; future versions are refused. */
 function inspectProject(data) {
   object(data, 'root')
@@ -194,70 +253,19 @@ function inspectProject(data) {
   const keys = Object.keys(pages)
   if (keys.length > LIMITS.SPREADS)
     throw invalid('albumPages', `exceeds the supported ${LIMITS.SPREADS}-spread limit`, 'PROJECT_LIMIT')
-  let highest = 0,
-    references = 0
-  const spreadIds = new Set()
-  for (const key of keys) {
-    if (!/^[1-9]\d*$/.test(key)) throw invalid(`albumPages.${key}`, 'expected a positive page-number key')
-    highest = Math.max(highest, integer(Number(key), `albumPages.${key}`, 1, LIMITS.SPREADS))
-    const page = object(pages[key], `albumPages.${key}`),
-      photos = page.photos == null ? [] : page.photos
-    if (page.id !== undefined && page.id !== null && page.id !== '') {
-      if (
-        typeof page.id !== 'string' ||
-        page.id.length > 200 ||
-        !/^spread_[a-zA-Z0-9_-]+$/.test(page.id) ||
-        spreadIds.has(page.id)
-      )
-        throw invalid(`albumPages.${key}.id`, 'invalid or duplicate spread identity')
-      spreadIds.add(page.id)
-    }
-    array(photos, `albumPages.${key}.photos`, LIMITS.PHOTOS_PER_SPREAD)
-    references += photos.length
-    if (references > LIMITS.PHOTO_REFERENCES)
-      throw invalid(
-        'albumPages photos',
-        `exceeds the supported ${LIMITS.PHOTO_REFERENCES}-reference limit`,
-        'PROJECT_LIMIT',
-      )
-    for (const [i, photo] of photos.entries()) {
-      object(photo, `albumPages.${key}.photos[${i}]`)
-      identifier(photo.id, `albumPages.${key}.photos[${i}].id`)
-      if (photo.orient !== undefined && !['h', 'v'].includes(photo.orient))
-        throw invalid(`albumPages.${key}.photos[${i}].orient`, 'expected h or v')
-      if (photo.url !== undefined && photo.url !== '') string(photo.url, `albumPages.${key}.photos[${i}].url`)
-    }
-    if (page.template != null) {
-      object(page.template, `albumPages.${key}.template`)
-      identifier(page.template.id, `albumPages.${key}.template.id`)
-      for (const field of ['h', 'v'])
-        if (page.template[field] !== undefined && page.template[field] !== null)
-          set(
-            page.template,
-            field,
-            integer(page.template[field], `albumPages.${key}.template.${field}`, 0, LIMITS.PHOTOS_PER_SPREAD, true),
-          )
-    }
-    if (page.photos == null) set(page, 'photos', photos)
-  }
+  const tally = { highest: 0, references: 0, spreadIds: new Set() }
+  for (const key of keys) inspectPage(key, pages, tally, set)
   const supplied =
     data.totalActivePages === undefined
       ? 0
       : integer(data.totalActivePages, 'totalActivePages spread count', 0, LIMITS.SPREADS, true)
-  const total = supplied || highest || 1
-  if (highest > total)
+  const total = supplied || tally.highest || 1
+  if (tally.highest > total)
     throw invalid(
       'totalActivePages spread count',
-      `page ${highest} lies outside the declared active count ${total}; no page data was discarded`,
+      `page ${tally.highest} lies outside the declared active count ${total}; no page data was discarded`,
     )
-  for (const key of FOLDERS) if (workspace[key] != null) folders(workspace[key], key)
-  if (workspace.outputToken != null) absolute(workspace.outputToken, 'outputToken')
-  for (const key of MAPS) if (workspace[key] !== undefined) map(workspace[key], key)
-  edits(workspace)
-  if (workspace.identity !== undefined) {
-    validateIdentity(workspace.identity)
-    set(workspace.identity, 'version', 1)
-  }
+  inspectWorkspace(workspace, set)
   set(data, 'version', 1)
   set(data, 'totalActivePages', total)
   if (data.albumPages === undefined) set(data, 'albumPages', pages)
@@ -276,6 +284,70 @@ function pageCount(data) {
   return inspectProject(data).total
 }
 
+function checkOperationPlace(operation) {
+  for (const field of ['n', 'at'])
+    if (operation[field] !== undefined)
+      integer(
+        operation[field],
+        `operation ${operation.op}.${field} spread`,
+        1,
+        LIMITS.SPREADS + (field === 'at' ? 1 : 0),
+      )
+  if (operation.op === 'moveSpread')
+    for (const field of ['from', 'to']) integer(operation[field], `operation moveSpread.${field}`, 1, LIMITS.SPREADS)
+  if (operation.index !== undefined)
+    integer(operation.index, `operation ${operation.op}.index`, 0, LIMITS.PHOTOS_PER_SPREAD)
+}
+/** Checks the operation's lists of photos and returns how many ids they name. */
+function checkOperationIds(operation) {
+  let count = 0
+  for (const field of ['photoIds', 'ids'])
+    if (operation[field] !== undefined) {
+      const maximum =
+        field === 'photoIds' || operation.op === 'addPhoto' ? LIMITS.PHOTOS_PER_SPREAD : LIMITS.MAP_ENTRIES
+      array(operation[field], `operation ${operation.op}.${field}`, maximum).forEach((id, n) =>
+        identifier(id, `operation ${operation.op}.${field}[${n}]`),
+      )
+      count += operation[field].length
+    }
+  return count
+}
+function checkOperationNames(operation) {
+  if (operation.op === 'setPhotos' && operation.photoIds === undefined)
+    throw invalid('operation setPhotos.photoIds', 'expected an array')
+  for (const field of ['id', 'oldId', 'newId', 'templateId', 'a', 'b'])
+    if (operation[field] !== undefined) identifier(operation[field], `operation ${operation.op}.${field}`)
+}
+function checkOperationFolders(operation) {
+  if (operation.op === 'setPhotoFolders') folders(operation.folders, 'operation setPhotoFolders.folders')
+  if (operation.op === 'setCollections') folders(operation.collections, 'operation setCollections.collections')
+  if (operation.op === 'setOutputFolder') {
+    if (typeof operation.folder !== 'string' || !path.isAbsolute(operation.folder))
+      throw invalid(
+        'operation setOutputFolder.folder',
+        'Choose a folder for the print sheets; expected an absolute path',
+      )
+    absolute(operation.folder, 'operation setOutputFolder.folder')
+  }
+}
+function checkOperationValues(operation) {
+  if (operation.op === 'autoFill') {
+    for (const field of ['desiredSheets', 'min', 'max'])
+      if (operation[field] !== undefined)
+        integer(
+          operation[field],
+          `operation autoFill.${field} spreads`,
+          1,
+          field === 'desiredSheets' ? LIMITS.SPREADS : LIMITS.PHOTOS_PER_SPREAD,
+        )
+  }
+  for (const field of ['by', 'scale', 'ox', 'oy'])
+    if (operation[field] !== undefined) finite(operation[field], `operation ${operation.op}.${field}`)
+  if (operation.adjust !== undefined) {
+    object(operation.adjust, 'operation adjustPhoto.adjust')
+    edits({ imageAdjustments: { chosen: operation.adjust } })
+  }
+}
 function validateOperations(ops) {
   array(ops, 'operations', LIMITS.OPERATIONS)
   if (!ops.length) throw invalid('operations', 'choose at least one operation')
@@ -284,57 +356,11 @@ function validateOperations(ops) {
     object(operation, `operations[${i}]`)
     if (!OP_NAMES.includes(operation.op))
       throw invalid(`operations[${i}]`, `unknown album operation \`${operation.op}\``)
-    for (const field of ['n', 'at'])
-      if (operation[field] !== undefined)
-        integer(
-          operation[field],
-          `operation ${operation.op}.${field} spread`,
-          1,
-          LIMITS.SPREADS + (field === 'at' ? 1 : 0),
-        )
-    if (operation.op === 'moveSpread')
-      for (const field of ['from', 'to']) integer(operation[field], `operation moveSpread.${field}`, 1, LIMITS.SPREADS)
-    if (operation.index !== undefined)
-      integer(operation.index, `operation ${operation.op}.index`, 0, LIMITS.PHOTOS_PER_SPREAD)
-    for (const field of ['photoIds', 'ids'])
-      if (operation[field] !== undefined) {
-        const maximum =
-          field === 'photoIds' || operation.op === 'addPhoto' ? LIMITS.PHOTOS_PER_SPREAD : LIMITS.MAP_ENTRIES
-        array(operation[field], `operation ${operation.op}.${field}`, maximum).forEach((id, n) =>
-          identifier(id, `operation ${operation.op}.${field}[${n}]`),
-        )
-        references += operation[field].length
-      }
-    if (operation.op === 'setPhotos' && operation.photoIds === undefined)
-      throw invalid('operation setPhotos.photoIds', 'expected an array')
-    for (const field of ['id', 'oldId', 'newId', 'templateId', 'a', 'b'])
-      if (operation[field] !== undefined) identifier(operation[field], `operation ${operation.op}.${field}`)
-    if (operation.op === 'setPhotoFolders') folders(operation.folders, 'operation setPhotoFolders.folders')
-    if (operation.op === 'setCollections') folders(operation.collections, 'operation setCollections.collections')
-    if (operation.op === 'setOutputFolder') {
-      if (typeof operation.folder !== 'string' || !path.isAbsolute(operation.folder))
-        throw invalid(
-          'operation setOutputFolder.folder',
-          'Choose a folder for the print sheets; expected an absolute path',
-        )
-      absolute(operation.folder, 'operation setOutputFolder.folder')
-    }
-    if (operation.op === 'autoFill') {
-      for (const field of ['desiredSheets', 'min', 'max'])
-        if (operation[field] !== undefined)
-          integer(
-            operation[field],
-            `operation autoFill.${field} spreads`,
-            1,
-            field === 'desiredSheets' ? LIMITS.SPREADS : LIMITS.PHOTOS_PER_SPREAD,
-          )
-    }
-    for (const field of ['by', 'scale', 'ox', 'oy'])
-      if (operation[field] !== undefined) finite(operation[field], `operation ${operation.op}.${field}`)
-    if (operation.adjust !== undefined) {
-      object(operation.adjust, 'operation adjustPhoto.adjust')
-      edits({ imageAdjustments: { chosen: operation.adjust } })
-    }
+    checkOperationPlace(operation)
+    references += checkOperationIds(operation)
+    checkOperationNames(operation)
+    checkOperationFolders(operation)
+    checkOperationValues(operation)
   }
   if (references > LIMITS.PHOTO_REFERENCES)
     throw invalid(

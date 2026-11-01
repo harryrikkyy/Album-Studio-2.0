@@ -33,9 +33,6 @@
   "native/backend/lib/project.js": {
     "max-len": 1
   },
-  "native/backend/lib/project_domain.js": {
-    "complexity": 2
-  },
   "native/backend/lib/sheets.js": {
     "max-len": 1
   },
