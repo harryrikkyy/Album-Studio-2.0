@@ -34,7 +34,6 @@
     "max-len": 2
   },
   "native/backend/server.js": {
-    "complexity": 1,
     "max-len": 2
   },
   "native/backend/test/color_composite_boundaries.test.js": {

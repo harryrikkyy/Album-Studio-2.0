@@ -22,6 +22,54 @@ for (const level of ['log', 'info', 'debug']) {
   console[level] = (...args) => process.stderr.write(util.format(...args) + '\n')
 }
 
+/** The request on a line, or undefined when the line is dropped. */
+function parsedRequest(line) {
+  if (typeof line !== 'string' || Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES) return undefined
+  try {
+    return JSON.parse(line)
+  } catch (_) {
+    process.stderr.write('backend: ignored invalid JSON protocol input\n')
+    return undefined
+  }
+}
+
+/** The id to answer, if the request has one. Read before validation so a bad request still gets a reply. */
+function replyId(request) {
+  if (request && typeof request === 'object' && Number.isSafeInteger(request.id) && request.id > 0) return request.id
+  return undefined
+}
+
+/**
+ * @param {string} message
+ * @param {Partial<RecoverableError>} fields
+ */
+const refused = (message, fields) => Object.assign(new Error(message), fields)
+
+function handlerFor(registry, method) {
+  const fn = Object.prototype.hasOwnProperty.call(registry, method) ? registry[method] : null
+  if (typeof fn !== 'function') throw refused(`unknown method \`${method}\``, { code: 'METHOD_UNKNOWN' })
+  return fn
+}
+
+/** The reply to a request that failed, or null when there is no id to answer. */
+function failureReply(error, { request, id, invoked, completed }) {
+  if (id === undefined) {
+    process.stderr.write('backend: ignored malformed request without a valid reply id\n')
+    return null
+  }
+  if (error.code === 'METHOD_UNKNOWN' && typeof request.method === 'string')
+    error.message = `unknown method \`${request.method.slice(0, 1024)}\``
+  if (completed && ['CONTRACT_INVALID', 'PROTOCOL_LIMIT'].includes(error.code)) {
+    error.message = `The operation completed, but its reply did not match the supported format. Reopen the album to verify its state before retrying. ${error.message}`
+    error.retryable = false
+  }
+  // Errors before dispatch cannot report a completed operation. Errors thrown by the
+  // domain keep their commit/recovery metadata, rather than collapsing to a string.
+  const failure = serializeError(error)
+  if (!invoked && error.code === 'CONTRACT_INVALID') failure.retryable = false
+  return { id, ok: false, ...failure }
+}
+
 if (require.main === module && process.argv[2] === '--native-publication') {
   require('./lib/publication_broker')
     .run()
@@ -72,71 +120,35 @@ if (require.main === module && process.argv[2] === '--native-publication') {
       throw new Error('Choose a request concurrency limit from 1 to 128.')
     const active = new Set()
     return async function dispatch(line) {
-      let request,
-        id,
-        invoked = false,
-        completed = false,
-        held = false
+      const call = { request: undefined, id: undefined, invoked: false, completed: false, held: false }
       try {
-        if (typeof line !== 'string' || Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES) return
-        try {
-          request = JSON.parse(line)
-        } catch (_) {
-          process.stderr.write('backend: ignored invalid JSON protocol input\n')
-          return
-        }
-        if (request && typeof request === 'object' && Number.isSafeInteger(request.id) && request.id > 0)
-          id = request.id
-        validateRequest(request)
-        const { method, params = {} } = request
-        const fn = Object.prototype.hasOwnProperty.call(registry, method) ? registry[method] : null
-        if (typeof fn !== 'function')
-          throw Object.assign(
-            new Error(`unknown method \`${method}\``),
-            /** @satisfies {Partial<RecoverableError>} */ ({ code: 'METHOD_UNKNOWN' }),
-          )
-        if (active.has(id))
-          throw Object.assign(
-            new Error('This request id is already running.'),
-            /** @satisfies {Partial<RecoverableError>} */ ({ code: 'REQUEST_DUPLICATE' }),
-          )
+        call.request = parsedRequest(line)
+        if (call.request === undefined) return
+        call.id = replyId(call.request)
+        validateRequest(call.request)
+        const { method, params = {} } = call.request
+        const fn = handlerFor(registry, method)
+        if (active.has(call.id)) throw refused('This request id is already running.', { code: 'REQUEST_DUPLICATE' })
         if (active.size >= maximum)
-          throw Object.assign(
-            new Error('Album Studio is handling too many requests. Wait for a current operation to finish.'),
-            /** @satisfies {Partial<RecoverableError>} */ ({ code: 'REQUEST_BUSY', retryable: true }),
-          )
-        if (!allowed(method))
-          throw Object.assign(
-            new Error('Sign in to Album Studio first.'),
-            /** @satisfies {Partial<RecoverableError>} */ ({ code: 'signedOut' }),
-          )
-        active.add(id)
-        held = true
-        invoked = true
+          throw refused('Album Studio is handling too many requests. Wait for a current operation to finish.', {
+            code: 'REQUEST_BUSY',
+            retryable: true,
+          })
+        if (!allowed(method)) throw refused('Sign in to Album Studio first.', { code: 'signedOut' })
+        active.add(call.id)
+        call.held = true
+        call.invoked = true
         const value = await fn(params, { emit: event }),
           result = value === undefined ? null : value
-        completed = true
+        call.completed = true
         validateResult(method, result)
-        await reply({ id, ok: true, result })
+        await reply({ id: call.id, ok: true, result })
       } catch (error) {
         if (typeof error.code === 'string' && error.code.startsWith('PROTOCOL_')) throw error // never send a second, possibly duplicate reply after a channel failure
-        if (id === undefined) {
-          process.stderr.write('backend: ignored malformed request without a valid reply id\n')
-          return
-        }
-        if (error.code === 'METHOD_UNKNOWN' && typeof request.method === 'string')
-          error.message = `unknown method \`${request.method.slice(0, 1024)}\``
-        if (completed && ['CONTRACT_INVALID', 'PROTOCOL_LIMIT'].includes(error.code)) {
-          error.message = `The operation completed, but its reply did not match the supported format. Reopen the album to verify its state before retrying. ${error.message}`
-          error.retryable = false
-        }
-        // Errors before dispatch cannot report a completed operation. Errors thrown by the
-        // domain keep their commit/recovery metadata, rather than collapsing to a string.
-        const failure = serializeError(error)
-        if (!invoked && error.code === 'CONTRACT_INVALID') failure.retryable = false
-        await reply({ id, ok: false, ...failure })
+        const failure = failureReply(error, call)
+        if (failure) await reply(failure)
       } finally {
-        if (held) active.delete(id)
+        if (call.held) active.delete(call.id)
       }
     }
   }
