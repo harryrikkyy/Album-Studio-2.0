@@ -61,14 +61,18 @@ export function setExportKinds(patch: Partial<{ jpegs: boolean; pdf: boolean }>)
 }
 
 let planRequest = 0
-export async function loadExportPlan() {
-  const a = album.value
-  const request = ++planRequest,
-    settings = { ...exportSettings.value }
+/** Deliver opening, a finished render and a new setting can all ask at once, and each check takes seconds: they share one. */
+export function loadExportPlan() {
+  const request = ++planRequest
   exportPlanSig.value = null
-  if (!a) return
+  window.setTimeout(() => void checkExportPlan(request), 100)
+}
+
+async function checkExportPlan(request: number) {
+  const a = album.value
+  if (request !== planRequest || !a) return
   try {
-    const result = await call('export.plan', { album: a.path, ...settings })
+    const result = await call('export.plan', { album: a.path, ...exportSettings.value })
     if (request === planRequest && album.value?.path === a.path) exportPlanSig.value = result
   } catch (e) {
     if (request === planRequest && album.value?.path === a.path) toast('error', (e as Error).message, 8000)
