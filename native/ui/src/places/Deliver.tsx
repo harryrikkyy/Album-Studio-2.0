@@ -4,7 +4,7 @@
 import { CircleAlert, CircleCheck, FileText, FolderOpen, FolderOutput, Images, Play, Square } from 'lucide-preact'
 import { useEffect, useState } from 'preact/hooks'
 import { call } from '../bridge'
-import { canDeliver } from '../delivery_logic'
+import { canDeliver, exportHold, folderChangeNote } from '../delivery_logic'
 import { jobIssues } from '../job_report'
 import { edit, proofUrl } from '../edit'
 import {
@@ -180,7 +180,9 @@ function ExportPanel() {
   for (const x of p?.spreads ?? []) counts[x.state]++
   const pxH = Math.round(s.heightInches * s.ppi)
   const toMake = counts.todo + counts.stale
-  const canExport = canDeliver(p ? p.spreads.map((sp) => sp.state) : null, k, busy, running.value)
+  const states = p ? p.spreads.map((sp) => sp.state) : null
+  const canExport = canDeliver(states, k, busy, running.value)
+  const hold = exportHold(states, k, busy, running.value)
 
   return (
     <section class="job" aria-labelledby="export-title">
@@ -311,7 +313,7 @@ function ExportPanel() {
 
       <p class="export-state">
         {!p ? (
-          'Checking…'
+          (hold ?? 'Checking…')
         ) : (
           <>
             {counts.ready ? <span class="is-ok">{plural(counts.ready, 'spread')} exported</span> : null}
@@ -324,7 +326,7 @@ function ExportPanel() {
             {counts.nosheet ? (
               <span class="is-warn">
                 {counts.ready || toMake ? ' · ' : ''}
-                {plural(counts.nosheet, 'spread')} not rendered yet
+                {plural(counts.nosheet, 'spread')} not rendered in this folder
               </span>
             ) : null}
             {counts.blocked ? (
@@ -336,7 +338,7 @@ function ExportPanel() {
 
       <div class="export-actions">
         {p?.spreads
-          .filter((sp) => sp.state === 'blocked' || sp.state === 'nosheet')
+          .filter((sp) => sp.state === 'blocked')
           .map((sp) => (
             <p class="is-warn" key={sp.n}>
               {sp.reason || `Spread ${sp.n} needs rendering.`}
@@ -347,12 +349,13 @@ function ExportPanel() {
             {warning.message}
           </p>
         ))}
+        {p && hold ? <p class="is-warn">{hold}</p> : null}
         <Button
           variant="primary"
           icon={<Images size={14} />}
           disabled={!canExport}
           onClick={() => void startExport()}
-          title={running.value ? 'Wait for the render to finish' : ''}
+          title={hold ?? ''}
         >
           {busy ? 'Exporting…' : k.jpegs && toMake ? `Export ${plural(toMake, 'spread')}` : 'Export'}
         </Button>
@@ -399,13 +402,8 @@ function ExportPanel() {
   )
 }
 
-async function changeOutputFolder(current: string | undefined) {
+async function saveOutputFolder(folder: string) {
   try {
-    const folder = await call('dialog.pickFolder', {
-      title: 'Where print sheets are saved',
-      directory: current ?? null,
-    })
-    if (typeof folder !== 'string') return
     const r = await edit([{ op: 'setOutputFolder', folder }])
     if (r) {
       toast('info', `Print sheets now go to ${shortPath(folder, 3)}. The JPEG folders and the PDF go next to it.`)
@@ -419,6 +417,7 @@ async function changeOutputFolder(current: string | undefined) {
 export function Deliver() {
   const a = album.value!
   const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [newFolder, setNewFolder] = useState<{ folder: string; note: string } | null>(null)
   const settings = exportSettings.value
   useEffect(() => {
     void loadPlan()
@@ -440,6 +439,22 @@ export function Deliver() {
   const editedCount = (p?.spreads ?? []).filter((s) => s.edited).length
   const current = job.value && !job.value.finished ? job.value.current : null
   const busy = running.value || exporting.value
+
+  // Sheets stay in the folder they were rendered to, so say what a new one leaves behind first.
+  const chooseOutputFolder = async () => {
+    try {
+      const folder = await call('dialog.pickFolder', {
+        title: 'Where print sheets are saved',
+        directory: p?.outputFolder ?? null,
+      })
+      if (typeof folder !== 'string' || folder === p?.outputFolder) return
+      const note = folderChangeNote(p?.spreads ?? [])
+      if (note) setNewFolder({ folder, note })
+      else await saveOutputFolder(folder)
+    } catch (e) {
+      toast('error', (e as Error).message)
+    }
+  }
 
   const toggle = (n: number) => {
     const next = new Set(selected)
@@ -465,7 +480,7 @@ export function Deliver() {
             >
               {shortPath(p?.outputFolder, 3) || '…'}
             </button>{' '}
-            <button type="button" class="link" disabled={busy} onClick={() => void changeOutputFolder(p?.outputFolder)}>
+            <button type="button" class="link" disabled={busy || !p} onClick={() => void chooseOutputFolder()}>
               Change…
             </button>
           </p>
@@ -530,6 +545,29 @@ export function Deliver() {
         <p class="notice notice--error" role="alert">
           {planError.value}
         </p>
+      ) : null}
+      {newFolder ? (
+        <div class="notice notice--warn" role="alert">
+          <p>
+            Use <span class="mono">{shortPath(newFolder.folder, 3)}</span>? {newFolder.note}
+          </p>
+          <div class="notice__actions">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={busy}
+              onClick={() => {
+                setNewFolder(null)
+                void saveOutputFolder(newFolder.folder)
+              }}
+            >
+              Use this folder
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setNewFolder(null)}>
+              Keep the current folder
+            </Button>
+          </div>
+        </div>
       ) : null}
       <div class="deliver">
         <ol class="sheet-grid" aria-label="Spreads">

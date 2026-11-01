@@ -154,6 +154,9 @@
 
 .notice { margin: 0 var(--sp-8) var(--sp-6); padding: var(--sp-4) var(--sp-5); border-radius: var(--r-2); font-size: var(--fs-12); }
 .notice--error { background: var(--danger-soft); color: var(--danger); }
+.notice--warn { background: var(--warn-soft); color: var(--warn); }
+.notice p { margin: 0; }
+.notice__actions { display: flex; gap: var(--sp-3); margin-top: var(--sp-3); }
 
 .sk { display: block; border-radius: var(--r-1); background: var(--bg-raised); animation: pulse 1.4s var(--ease-in-out) infinite; }
 .sk--line { height: 12px; width: 70%; }
@@ -1110,6 +1113,7 @@
 .export-state .is-ok { color: var(--ok); }
 .export-state .is-warn { color: var(--warn); }
 .export-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.export-actions .is-warn { flex-basis: 100%; margin: 0; font-size: var(--fs-12); color: var(--warn); }
 .export-out { display: flex; flex-direction: column; gap: 2px; margin: 0 calc(-1 * var(--sp-3)); }
 .link-row {
   display: grid;
