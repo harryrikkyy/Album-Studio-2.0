@@ -51,6 +51,11 @@ function handlerFor(registry, method) {
   return fn
 }
 
+// The writer refused these whole, with nothing submitted, so the request can still be answered.
+const REFUSED_WHOLE = ['PROTOCOL_MESSAGE_LIMIT', 'PROTOCOL_SERIALIZE']
+const channelFailed = (error) =>
+  typeof error.code === 'string' && error.code.startsWith('PROTOCOL_') && !REFUSED_WHOLE.includes(error.code)
+
 /** The reply to a request that failed, or null when there is no id to answer. */
 function failureReply(error, { request, id, invoked, completed }) {
   if (id === undefined) {
@@ -59,7 +64,7 @@ function failureReply(error, { request, id, invoked, completed }) {
   }
   if (error.code === 'METHOD_UNKNOWN' && typeof request.method === 'string')
     error.message = `unknown method \`${request.method.slice(0, 1024)}\``
-  if (completed && ['CONTRACT_INVALID', 'PROTOCOL_LIMIT'].includes(error.code)) {
+  if (completed && ['CONTRACT_INVALID', ...REFUSED_WHOLE].includes(error.code)) {
     error.message = `The operation completed, but its reply did not match the supported format. Reopen the album to verify its state before retrying. ${error.message}`
     error.retryable = false
   }
@@ -101,21 +106,22 @@ if (require.main === module && process.argv[2] === '--native-publication') {
     }
   }
 
-  /** @param {object} msg */
-  function send(msg) {
-    const pending = output.write(msg)
+  /** Push an unsolicited event to the interface (progress, completion). */
+  function emit(event, data) {
+    const pending = output.write(validateEvent({ event, data }))
     // Progress producers may be synchronous. Every event write is still observed;
     // output failure closes admission visibly instead of silently dropping an event.
     pending.catch(outputFailed)
     return pending
   }
 
-  /** Push an unsolicited event to the interface (progress, completion). */
-  function emit(event, data) {
-    return send(validateEvent({ event, data }))
-  }
-
-  function createDispatcher({ registry = methods, allowed = permits, reply = send, event = emit, maximum = 128 } = {}) {
+  function createDispatcher({
+    registry = methods,
+    allowed = permits,
+    reply = output.write,
+    event = emit,
+    maximum = 128,
+  } = {}) {
     if (!Number.isSafeInteger(maximum) || maximum < 1 || maximum > 128)
       throw new Error('Choose a request concurrency limit from 1 to 128.')
     const active = new Set()
@@ -144,7 +150,7 @@ if (require.main === module && process.argv[2] === '--native-publication') {
         validateResult(method, result)
         await reply({ id: call.id, ok: true, result })
       } catch (error) {
-        if (typeof error.code === 'string' && error.code.startsWith('PROTOCOL_')) throw error // never send a second, possibly duplicate reply after a channel failure
+        if (channelFailed(error)) throw error // never send a second, possibly duplicate reply after a channel failure
         const failure = failureReply(error, call)
         if (failure) await reply(failure)
       } finally {

@@ -4,8 +4,12 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const path = require('path')
+const { spawnSync } = require('child_process')
+const { Writable } = require('stream')
 const { createDispatcher } = require('../server')
 const { MAX_LINE_BYTES } = require('../lib/json_lines')
+const { createProtocolWriter } = require('../lib/protocol_writer')
 
 const turn = () => new Promise(setImmediate)
 const PING = 'system.ping'
@@ -481,3 +485,113 @@ for (const maximum of [1, 128])
   test(`a concurrency limit of ${maximum} is accepted`, () => {
     assert.equal(typeof createDispatcher({ maximum }), 'function')
   })
+
+// ── A reply the writer refuses whole ─────────────────────────
+
+/** A real writer over a pipe that keeps what it is given, or breaks when told to. */
+function channel({ broken = false, limit = 512 } = {}) {
+  const sent = [],
+    stream = new Writable({
+      write(chunk, encoding, done) {
+        if (broken) return done(new Error('pipe closed'))
+        sent.push(JSON.parse(chunk))
+        done()
+      },
+    })
+  return { sent, reply: createProtocolWriter(stream, { maxMessageBytes: limit }).write }
+}
+const tooBig = async () => ({ pong: null, node: 'x'.repeat(1024) })
+const TOO_BIG = (limit) => `The protocol frame exceeds its ${limit}-byte limit; no bytes were submitted.`
+const NOT_JSON = 'The protocol message could not be serialized; no bytes were submitted.'
+const completedBut = (code, detail) => ({ id: 1, ok: false, error: `${COMPLETED} ${detail}`, code, retryable: false })
+
+test('a result too big to send is answered as an operation that completed', async (t) => {
+  const c = channel(),
+    f = fixture(t, { registry: { [PING]: tooBig }, reply: c.reply })
+  await f.dispatch(line(1))
+  assert.deepEqual(c.sent, [completedBut('PROTOCOL_MESSAGE_LIMIT', TOO_BIG(512))])
+})
+
+test('an id is free again after a result too big to send', async (t) => {
+  const c = channel(),
+    f = fixture(t, { registry: { [PING]: tooBig }, reply: c.reply })
+  await f.dispatch(line(1))
+  await f.dispatch(line(1))
+  assert.deepEqual(
+    c.sent.map((reply) => reply.code),
+    ['PROTOCOL_MESSAGE_LIMIT', 'PROTOCOL_MESSAGE_LIMIT'],
+  )
+})
+
+test('a result that can’t be written as JSON is answered as an operation that completed', async (t) => {
+  const c = channel(),
+    f = fixture(t, { reply: (message) => c.reply(message.ok ? { ...message, size: 1n } : message) })
+  await f.dispatch(line(1))
+  assert.deepEqual(c.sent, [completedBut('PROTOCOL_SERIALIZE', NOT_JSON)])
+})
+
+test('a method stopped by an event too big to send says so, and isn’t reported as completed', async (t) => {
+  const c = channel(),
+    f = fixture(t, {
+      registry: { [PING]: (params, context) => context.emit('x'.repeat(1024)) },
+      event: (name) => c.reply({ event: name }),
+      reply: c.reply,
+    })
+  await f.dispatch(line(1))
+  assert.deepEqual(c.sent, [{ id: 1, ok: false, error: TOO_BIG(512), code: 'PROTOCOL_MESSAGE_LIMIT' }])
+})
+
+test('a failure too big to send rejects: there is nothing left to answer with', async (t) => {
+  const c = channel({ limit: 64 }),
+    f = fixture(t, { registry: { [PING]: tooBig }, reply: c.reply })
+  await assert.rejects(f.dispatch(line(1)), { code: 'PROTOCOL_MESSAGE_LIMIT' })
+  assert.deepEqual(c.sent, [])
+})
+
+test('a broken pipe rejects through the real writer, with no second reply', async (t) => {
+  const c = channel({ broken: true }),
+    f = fixture(t, { reply: c.reply })
+  await assert.rejects(f.dispatch(line(1)), { code: 'PROTOCOL_STREAM_FAILED' })
+  assert.deepEqual(c.sent, [])
+})
+
+for (const code of ['PROTOCOL_CAPACITY', 'PROTOCOL_WAITERS_LIMIT', 'PROTOCOL_WRITE_TIMEOUT'])
+  test(`${code} is a channel failure, with no second reply`, async (t) => {
+    let tries = 0
+    const f = fixture(t, {
+      async reply() {
+        tries++
+        throw Object.assign(new Error('refused'), { code })
+      },
+    })
+    await assert.rejects(f.dispatch(line(1)), { code })
+    assert.equal(tries, 1)
+  })
+
+/** One `system.ping` through a real helper's own writer and output, with a small frame limit. */
+function helper(method) {
+  const script = `
+    const writer = require('./lib/protocol_writer')
+    const real = writer.createProtocolWriter
+    writer.createProtocolWriter = (stream) => real(stream, { maxMessageBytes: 512 })
+    const { createDispatcher } = require('./server')
+    const registry = { 'system.ping': ${method} }
+    createDispatcher({ registry, allowed: () => true })(JSON.stringify({ id: 1, method: 'system.ping' }))
+  `
+  return spawnSync(process.execPath, ['-e', script], { cwd: path.join(__dirname, '..'), encoding: 'utf8' })
+}
+
+test('the helper answers a result too big to send and stays up', () => {
+  const child = helper(`async () => ({ pong: null, node: 'x'.repeat(1024) })`)
+  assert.equal(child.status, 0, child.stderr)
+  assert.deepEqual(JSON.parse(child.stdout), completedBut('PROTOCOL_MESSAGE_LIMIT', TOO_BIG(512)))
+  assert.doesNotMatch(child.stderr, /protocol output failed/)
+})
+
+test('an event too big to send fails its request and closes the channel, visibly', () => {
+  const data = `{ stage: 'thumbs', current: 'x'.repeat(1024), done: 1, total: 1 }`,
+    child = helper(`async (params, context) => context.emit('album.folders', ${data})`)
+  assert.equal(child.status, 0, child.stderr)
+  assert.deepEqual(JSON.parse(child.stdout), { id: 1, ok: false, error: TOO_BIG(512), code: 'PROTOCOL_MESSAGE_LIMIT' })
+  assert.match(child.stderr, /protocol output failed/)
+})
