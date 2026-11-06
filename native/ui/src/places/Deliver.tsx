@@ -430,13 +430,16 @@ export function Deliver() {
   const editedCount = (p?.spreads ?? []).filter((s) => s.edited).length
   const current = job.value && !job.value.finished ? job.value.current : null
   const busy = running.value || exporting.value
+  // Change… waits for the plan, whose spreads the note below needs; a plan that failed (a drive unplugged, a
+  // folder another album owns) is when a new folder is needed most, and there is nothing readable to leave behind.
+  const planChecking = !p && !planError.value
 
   // Sheets stay in the folder they were rendered to, so say what a new one leaves behind first.
   const chooseOutputFolder = async () => {
     try {
       const folder = await call('dialog.pickFolder', {
         title: 'Where print sheets are saved',
-        directory: p?.outputFolder ?? null,
+        directory: p?.outputFolder ?? a.outputFolder ?? null,
       })
       if (typeof folder !== 'string' || folder === p?.outputFolder) return
       const note = folderChangeNote(p?.spreads ?? [])
@@ -471,7 +474,12 @@ export function Deliver() {
             >
               {shortPath(p?.outputFolder, 3) || '…'}
             </button>{' '}
-            <button type="button" class="link" disabled={busy || !p} onClick={() => void chooseOutputFolder()}>
+            <button
+              type="button"
+              class="link"
+              disabled={busy || planChecking}
+              onClick={() => void chooseOutputFolder()}
+            >
               Change…
             </button>
           </p>
