@@ -1,6 +1,7 @@
 // Cooperating operations reserve physical output namespaces independently of project paths.
 // Generic namespace ownership lives below the project/output adapter.
 'use strict'
+const fs = require('fs')
 const path = require('path')
 const { readProjectSnapshot } = require('./project_transaction')
 const { directory, marker, acquireNamespaceGroup } = require('./namespace_lock')
@@ -46,12 +47,29 @@ function attachOutputLease(project, outputs) {
     else delete project.outputNamespace
   }
 }
-async function acquireProjectOutputs(project, options = {}) {
-  await project.assertOwned()
+/** The album's sheet folder, as its saved project names it. */
+async function savedOutput(project) {
   const { data } = await readProjectSnapshot(project.file),
     ws = data.workspace || data
   require('./project_domain').validateProject(data)
-  const output = ws.outputToken || path.join(project.folder, 'exports')
+  return ws.outputToken || path.join(project.folder, 'exports')
+}
+/**
+ * True when the folder that holds the sheet folder is gone, as when its print drive is unplugged or renamed.
+ * Nothing on that drive can be recovered until it is back, and whatever uses the sheet folder next takes
+ * its lease, and recovers it, first.
+ */
+const unreachable = (output) =>
+  fs.promises.stat(path.dirname(output)).then(
+    () => false,
+    (error) => {
+      if (error.code === 'ENOENT') return true
+      throw error
+    },
+  )
+async function acquireProjectOutputs(project, options = {}) {
+  await project.assertOwned()
+  const output = await savedOutput(project)
   const group = await acquireOutputLease(output, options)
   try {
     await project.assertOwned()
@@ -82,12 +100,10 @@ async function acquireProjectOutputs(project, options = {}) {
 }
 async function withProjectOutputs(project, work, options = {}) {
   if (project.outputNamespace) {
-    const { data } = await readProjectSnapshot(project.file),
-      ws = data.workspace || data
-    require('./project_domain').validateProject(data)
-    await project.outputNamespace.assertFor(ws.outputToken || path.join(project.folder, 'exports'), !!options.delivery)
+    await project.outputNamespace.assertFor(await savedOutput(project), !!options.delivery)
     return work(project.outputNamespace)
   }
+  if (options.allowUnreachable && (await unreachable(await savedOutput(project)))) return work(null)
   const outputs = await acquireProjectOutputs(project, options),
     restore = attachOutputLease(project, outputs)
   let result, failure

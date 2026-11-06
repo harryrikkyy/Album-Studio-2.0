@@ -14,13 +14,14 @@ const { startRender, renderPlan } = require('../lib/render')
 const { openAlbum } = require('../lib/album')
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex')
 
-async function fixture(t) {
+/** An album with one rendered spread. With `drive`, its sheets are on a print drive of their own. */
+async function fixture(t, { drive = false } = {}) {
   const root = tmpdir(),
     album = path.join(root, 'Album'),
     shoot = path.join(root, 'Shoot'),
     templates = path.join(root, 'Templates'),
-    output = path.join(album, 'exports')
-  for (const dir of [output, shoot, templates]) fs.mkdirSync(dir, { recursive: true })
+    output = drive ? path.join(root, 'Prints', 'Album sheets') : path.join(album, 'exports')
+  for (const dir of [album, output, shoot, templates]) fs.mkdirSync(dir, { recursive: true })
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const photo = path.join(shoot, 'photo.jpg'),
     template = path.join(templates, '1h0v.psd')
@@ -166,6 +167,61 @@ test('ordinary album reopening restores a missing cache before reading sheet own
   assert.equal(album.spreads[0].sheet, f.sheet)
   assert.equal(sha(fs.readFileSync(f.sheet)), sha(f.oldSheet))
   assert.equal(sha(fs.readFileSync(f.cache)), sha(f.oldCache))
+})
+
+test('an album opens while its print drive is away, and recovers its interrupted render once the drive is back', async (t) => {
+  const f = await fixture(t, { drive: true }),
+    drive = path.dirname(f.output),
+    unplugged = `${drive} (unplugged)`
+  await crash(f, 'cache-captured')
+  fs.renameSync(drive, unplugged)
+  const open = async () => {
+    const album = await require('../methods').methods['album.open']({ path: f.album }, { emit: () => {} })
+    await require('../lib/proofs').proofsSettled(f.album)
+    return album
+  }
+  const away = await open()
+  assert.equal(away.outputFolder, f.output)
+  assert.equal(away.spreads[0].sheet, null)
+  await assert.rejects(
+    renderPlan({ album: f.album }),
+    { code: 'ENOENT' },
+    'Deliver is told the folder can’t be reached',
+  )
+  assert.equal(fs.existsSync(drive), false, 'nothing is made where the drive was')
+  fs.renameSync(unplugged, drive)
+  const back = await open()
+  assert.equal(back.spreads[0].sheet, f.sheet)
+  assert.equal(sha(fs.readFileSync(f.sheet)), sha(f.oldSheet))
+  assert.equal(sha(fs.readFileSync(f.cache)), sha(f.oldCache))
+})
+
+test('only a missing drive lets an album open without its sheet folder', async (t) => {
+  const root = tmpdir(),
+    album = path.join(root, 'Album'),
+    prints = path.join(root, 'Prints'),
+    sheets = path.join(prints, 'Jobs', 'Album sheets')
+  fs.mkdirSync(album)
+  fs.mkdirSync(path.dirname(sheets), { recursive: true })
+  t.after(() => {
+    fs.chmodSync(prints, 0o700)
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+  fs.writeFileSync(
+    path.join(album, 'project.json'),
+    JSON.stringify({
+      version: 1,
+      workspace: { imageTokens: [], templateTokens: [], outputToken: sheets },
+      totalActivePages: 0,
+      albumPages: {},
+    }),
+  )
+  const open = () => require('../methods').methods['album.open']({ path: album }, { emit: () => {} })
+  await open()
+  await require('../lib/proofs').proofsSettled(album)
+  assert.ok(fs.statSync(sheets).isDirectory(), 'a sheet folder not made yet is made when the album opens')
+  fs.chmodSync(prints, 0o000)
+  await assert.rejects(open(), { code: 'EACCES' }, 'a folder it can’t read still stops it')
 })
 
 test('a preview metadata failure reports the committed render and refresh can regenerate it', async (t) => {

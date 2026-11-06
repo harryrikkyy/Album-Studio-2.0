@@ -61,6 +61,8 @@ const methods = {
         require('./lib/output_lock').withProjectOutputs(lease, () => openAlbum({ path: file }), {
           kind: 'open-project',
           allowForeignCache: true,
+          // The album opens while its print drive is away, so Deliver can say so and the folder can be changed.
+          allowUnreachable: true,
         }),
       { kind: 'open-project' },
     )
