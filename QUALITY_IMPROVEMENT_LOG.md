@@ -174,6 +174,26 @@ from 27 to 29, both already above 20. Testing stays at 8, because its target nee
 accessibility and rule tests of phase 5. Readability stays at 7: no backend runtime function is above 20
 now, but the 24 left, the long lines and the strict typecheck remain for 4b-5, 4c and 4d.
 
+The final review found the seven splits faithful and the reply fix right. Its own 1,487 mutants of the
+new helpers, dropped `await`s, swaps and deletions among them, left 129 that passed the pin files: all
+but ten are equivalent, two of the ten fail elsewhere in the suite, and eight are trivial gaps, such as
+a limit pinned on one side only. Its own run of the album comparison found 0 differences in 1,500
+inputs. It found one fault, in the export work outside the plan: since `1edb584` Deliver greyed out
+Change… whenever the render plan failed, which is exactly when the folder has to change, with a print
+drive unplugged or renamed or a copied album whose folder belongs to the original, so Render and Export
+stayed locked with no way out short of editing `project.json` (`95b8aa7`). One fix pass mended it, and
+three more faults, each with a test that failed first. Two the review had graded minor. When the export
+check fails, the panel now says why and offers Check again, instead of 'Checking every sheet and photo…'
+for good (`f30e3f3`). After a failed or stopped export, the counter shows the sheets written, not the
+ones made: '0 of 3' where it said '2 of 3' with nothing published (`07e723f`). The third came from
+watching the first fix in the browser preview: an album whose print drive was away didn't open at all,
+because opening takes the sheet folder's lock, which makes the folder, and making it failed. Now an album
+opens without that lock when the folder that holds its sheet folder is gone; everything an interrupted
+save leaves is on that drive, so there is nothing to recover until it is back, and whatever uses the
+folder next recovers it first (`4e25a87`). `Deliver.tsx` had no tests; a new file draws the real page
+with stand-in hooks, and interface tests rose from 76 to 82. `ExportPanel`'s complexity rose from 58 to
+65 and `Deliver`'s from 29 to 30.
+
 ## Phases
 
 | Phase | Status |
@@ -186,7 +206,7 @@ now, but the 24 left, the long lines and the strict typecheck remain for 4b-5, 4
 | 4b-1. Contract runtime and shared modules | Done 2026-10-29 |
 | 4b-2. Verified reads, publication and locking | Done 2026-10-30 |
 | 4b-3. Rendering, colour, PDF and proofs | Done 2026-10-31 |
-| 4b-4. Albums, projects, account and server | Final review under way |
+| 4b-4. Albums, projects, account and server | Done 2026-11-06 |
 | 4b-5, 4c, 4d, 5–7 | Not started |
 
 ## Open items
@@ -243,11 +263,24 @@ now, but the 24 left, the long lines and the strict typecheck remain for 4b-5, 4
   end-to-end row that shows the helper staying up runs without the helper's main loop, so it relies
   on the absent 'protocol output failed' line. An event too big to send still closes the channel,
   as its comment asks.
-- Deliver (from the export fixes in 4b-4): sheets stay in the folder they were rendered in, so a
-  new output folder means a re-render, which the panel now warns about. The first export check of a
-  session still takes about 25 seconds on a 15-spread album. A finished render asks for two export
-  checks that overlap, and the first answer is thrown away. The elapsed timer's once-a-second
-  redraw is untested.
+  The final review added: `fd29a43` also raised the template read limit from 512 MiB to 2 GiB,
+  which nothing pins, so a template that size is now read whole instead of refused; `allowedOffline`
+  answers a sign-out correctly only while it stays synchronous; the operation reference limit is
+  pinned at 1,000,000 and 1,250,000 but not just above; a few constants pass the whole suite when
+  moved by one (the server's default of 128, the temporary project name, `preflight`'s pixel limits);
+  and a comment in `preflight` now sits above the wrong function.
+- Deliver (from 4b-4's export fixes and review): sheets stay in the folder they were rendered in,
+  so a new output folder means a re-render, which the panel warns about; the warning counts only
+  current and changed sheets, so rendered spreads that are now blocked (a template drive unplugged,
+  photos gone) stay behind unwarned. A sheet of 2 GiB or more passes the export check, then stops the
+  whole export with a message naming a hidden temporary file. The first export check of a session
+  still takes about 25 seconds on a 15-spread album. A finished render asks for two export checks
+  that overlap, and the first answer is thrown away; the guards that drop a superseded answer or
+  failure are right but unpinned. While the render plan has failed, the header reads 'Sheets go to
+  …' rather than naming the album's folder, and while it is checked or has failed the render button
+  reads 'All sheets up to date'. A sheet folder whose drive is away is reported in the system's words
+  ('ENOENT: no such file or directory, mkdir …'), not as a drive to plug in. The elapsed timer's
+  once-a-second redraw is untested.
 - CI: the engine pin at `5301ba3` holds on GitHub as well as locally. Run 41062213208 on `3c0ac25`
   passed all three jobs, including the native workspace job that had failed on all three earlier
   finished runs of this branch. Run 41076354641 on `13b90ce`, the first on `Album-Studio-2.0`,
