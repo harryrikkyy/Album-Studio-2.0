@@ -132,8 +132,9 @@ onEvent('export.progress', (d) => {
     toast('error', issue, 12000)
     return
   }
-  if (p.state === 'exporting' || p.state === 'prepared')
-    exportJob.value = { ...j, current: p.n ?? j.current, phase: 'exporting' }
+  if (p.state === 'exporting') exportJob.value = { ...j, current: p.n ?? j.current, phase: 'exporting' }
+  // A made sheet counts now: its files are only published once every sheet is made.
+  else if (p.state === 'prepared') exportJob.value = { ...j, current: null, index: p.index ?? j.index }
   else if (p.state === 'pdf') exportJob.value = { ...j, current: null, phase: 'pdf' }
   else if (typeof p.n === 'number')
     exportJob.value = {

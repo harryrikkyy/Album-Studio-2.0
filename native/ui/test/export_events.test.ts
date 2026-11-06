@@ -92,3 +92,27 @@ test('job-level delivery errors remain visible without inventing a spread number
   assert.deepEqual(state.job.results, [])
   assert.deepEqual(state.job.issues, ['publication refused'])
 })
+test('the counter counts each sheet when its JPEGs are made, not when the files are published', async () => {
+  const app = await workflow()
+  const jobId = started.jobId
+  app.send('export.started', { ...started, total: 2 })
+  app.send('export.progress', { jobId, index: 1, total: 2, n: 1, state: 'exporting' })
+  assert.equal(app.state().job.index, 0, 'the first sheet is under way, not done')
+  assert.equal(app.state().job.current, 1)
+  app.send('export.progress', { jobId, index: 1, total: 2, n: 1, state: 'prepared' })
+  assert.equal(app.state().job.index, 1)
+  assert.equal(app.state().job.current, null, 'a made sheet is no longer the one in progress')
+  app.send('export.progress', { jobId, index: 2, total: 2, n: 2, state: 'exporting' })
+  app.send('export.progress', { jobId, index: 2, total: 2, n: 2, state: 'prepared' })
+  app.send('export.progress', { jobId, total: 2, n: 1, state: 'done', ms: 5 })
+  app.send('export.progress', { jobId, total: 2, n: 2, state: 'done', ms: 5 })
+  const job = app.state().job
+  assert.equal(job.index, 2, 'publishing the files does not take the count back')
+  assert.deepEqual(
+    job.results.map((r: { n: number; state: string }) => [r.n, r.state]),
+    [
+      [1, 'done'],
+      [2, 'done'],
+    ],
+  )
+})

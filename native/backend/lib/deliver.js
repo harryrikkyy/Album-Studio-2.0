@@ -377,6 +377,7 @@ async function exportSpread(run, sp, i) {
     low: { path: sp.low },
   }
   results.push({ n, state: 'prepared', ms: Date.now() - t0, ...size })
+  report('prepared')
 }
 
 async function exportSpreads(run) {

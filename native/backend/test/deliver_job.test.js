@@ -199,9 +199,12 @@ const entry = (extra) => ({ high: owned(1), low: owned(2), ...extra })
 
 test('two sheets export and publish', async () => {
   const { finished, progress, named, job } = await running()
+  // Each sheet is counted when its JPEGs are made: publication only happens at the end.
   assert.deepEqual(progress(), [
     { jobId: 'job', index: 1, total: 2, n: 1, state: 'exporting' },
+    { jobId: 'job', index: 1, total: 2, n: 1, state: 'prepared' },
     { jobId: 'job', index: 2, total: 2, n: 2, state: 'exporting' },
+    { jobId: 'job', index: 2, total: 2, n: 2, state: 'prepared' },
     { jobId: 'job', total: 2, n: 1, ...doneResult(1) },
     { jobId: 'job', total: 2, n: 2, ...doneResult(2) },
   ])
@@ -357,7 +360,10 @@ test('a wanted PDF gathers every page, in plan order', async () => {
       cache: { spreads: { s2: entry() } },
     },
   )
-  assert.deepEqual(progress()[1], { jobId: 'job', index: 1, total: 1, n: null, state: 'pdf', pages: 2 })
+  assert.deepEqual(
+    progress().find((event) => event.state === 'pdf'),
+    { jobId: 'job', index: 1, total: 1, n: null, state: 'pdf', pages: 2 },
+  )
   assert.deepEqual(named('writeJpegPdf'), [
     [
       'writeJpegPdf',
