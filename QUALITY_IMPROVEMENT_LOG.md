@@ -129,6 +129,51 @@ see, short of a project file edited by hand. Testing stays at 8, because its tar
 component, accessibility and rule tests of phase 5, and Readability stays at 7 until more of the 31
 fall.
 
+Phase 4b-4 split the 7 functions above complexity 20 in the album, project, account and server code
+(`album.js`, `account.js`, `project_domain.js`, `server.js`, `newalbum.js`, `source_roots.js`) into named
+helpers, with no behaviour change. No backend runtime function is above 20 now; 24 of the 31 remain, for
+4b-5 and phase 5: 14 in the interface, 9 in the build and audit scripts and one in a test fixture. As in
+4b-3, each function was pinned first from exact branch marks on a copy of the old code: the tests reached
+467 of the 549 branch outcomes before and 535 now. The 14 left can't be reached, because migration or the
+request envelope has already ruled them out. The last measurement, one run of the six new test files
+together, found one outcome the pins had missed and only another file had reached: an album saved with no
+photo turns at all. A mutant that breaks it passed every other album row, and a new row now fails on it.
+Backend tests rose from 2,031 to 2,573, and backend coverage from 96.7% to 96.9% of lines and from 92.2%
+to 93.1% of branches.
+
+Both kinds of mutant ran from the start, as 4b-3's review asked, with fakes of asynchronous work that take
+a turn and rows that break neighbouring pairs of checks. On the pin files, 363 of 367 mutants that change
+an operator or a value were caught, and 481 of 607 that drop an `await`, swap neighbouring statements or
+delete one, counting the rows written for them. Each of the other 130 has a stated reason in the
+evidence, mostly a declaration beside a statement that doesn't read it, statements on different fields,
+or the unreachable outcomes above. Each split was then compared with the original, with 0 differences:
+1,510,000 random or changed inputs, 1.4 million of them to the project and operation rules under the real
+limits and scaled ones, and 2,538 runs of album creation, album reading, requests and the licence check
+with each file or collaborator call failing, cancelled or answering differently. Of 933 sampled mutants
+of the new code, 847 were caught by the comparison aimed at them and 11 by the pins; one needed a new row,
+two showed a line the split had made redundant, now removed, and 72 are equivalent. None of the licence
+check's survivors drops an `await`. The comparisons never had two creations in flight or a request line
+of exactly 8 MB, so those rest on the pins. Checking a project of 10,000 spreads got faster (58 ms
+against 72), and opening an album of 1,000 spreads took 100.6% of the old time. Pinning the request
+protocol found a real bug, fixed after the unchanged split with a test that failed first: a reply too big
+to send, over 64 MB, which no album comes near, got no answer, and the helper shut down although its
+channel was healthy. It now answers with an error and stays up; an event too big to send still closes
+the channel, as before.
+
+During the phase a real album's Export stopped working, and six faults were fixed outside the plan, each
+with tests that failed first. Export stayed locked after the output folder changed, because sheets stay
+in the folder they were rendered in; the panel now says why it's locked, and warns before a new folder
+leaves sheets behind (`1edb584`). The check behind the lock decoded every photo each time and was asked
+for two or three times over: on a 15-spread album the first check of a session still takes about 25
+seconds, but a repeat takes 5.5 (`ffabffb`, `5bb1159`). Every build also refused a sheet over 512 MiB,
+while the engine writes sheets of 390 to 675 MB, so Export failed on the first large spread; sheets up to
+2 GiB now export, checked end to end on three real spreads of 390 to 626 MB (`fd29a43`). The progress
+line read '0 of 3' through a whole export, and its timer started at minus 39 seconds (`25bd883`,
+`7c12d35`). The new reason and warning raised `ExportPanel`'s complexity from 55 to 58 and `Deliver`'s
+from 27 to 29, both already above 20. Testing stays at 8, because its target needs the component,
+accessibility and rule tests of phase 5. Readability stays at 7: no backend runtime function is above 20
+now, but the 24 left, the long lines and the strict typecheck remain for 4b-5, 4c and 4d.
+
 ## Phases
 
 | Phase | Status |
@@ -141,13 +186,14 @@ fall.
 | 4b-1. Contract runtime and shared modules | Done 2026-10-29 |
 | 4b-2. Verified reads, publication and locking | Done 2026-10-30 |
 | 4b-3. Rendering, colour, PDF and proofs | Done 2026-10-31 |
-| 4b-4, 4b-5, 4c, 4d, 5–7 | Not started |
+| 4b-4. Albums, projects, account and server | Final review under way |
+| 4b-5, 4c, 4d, 5–7 | Not started |
 
 ## Open items
 
-- Phase 4: Codex's code added 26 long lines and two over-complex functions (`requestOf`,
-  `validateExpectation`); the 10,000-entry message names the wrong operation in some paths;
-  render recovery lists `.album-studio` without an entry bound.
+- Phase 4: Codex's code added 26 long lines; its two over-complex functions, `requestOf` and
+  `validateExpectation`, were split in 4b-2. The 10,000-entry message names the wrong operation in
+  some paths; render recovery lists `.album-studio` without an entry bound.
 - Phase 4: 18 errors thrown from catch blocks carry no cause (`eslint-suppressions.json`).
   `serializeError` copies recovery metadata from the cause chain, so each site needs its own
   decision and test. ESLint 10 counts two more complex functions than ESLint 8 did
@@ -184,6 +230,24 @@ fall.
   Later batches count a timed-out mutant as caught only if it's a real hang, run the review's
   dropped-`await`, swap and delete mutants beside the operator ones, and make a fake take a turn
   whenever the real call does.
+- Phase 4 (from 4b-4): the 14 outcomes no input reaches are left as written. `pages[n] ||
+  pages[String(n)]` is one lookup, `data.albumPages ||` and `page.photos ||` follow a migration that
+  has set them, `typeof request.method === 'string'` follows the envelope's own check, and
+  `prepareSourceAliases`' `if (id)` always has an id. So is `slice(0, 1024)` on an unknown method's
+  name, which the envelope already keeps to 1,024 characters. `createAlbum` sets its `creating` flag
+  only after its checks, so two creates started together both run until the exclusive rename picks
+  one, and a relative parent folder passes `validateCreateInput` and is refused only after the
+  thumbnails, by the project's own check. `bindMachine` checks the generation again after its
+  reread, which every way out already does. A reply too big to send now gets an answer, but it says
+  the reply 'did not match the supported format' before the detail that it's too big, and the
+  end-to-end row that shows the helper staying up runs without the helper's main loop, so it relies
+  on the absent 'protocol output failed' line. An event too big to send still closes the channel,
+  as its comment asks.
+- Deliver (from the export fixes in 4b-4): sheets stay in the folder they were rendered in, so a
+  new output folder means a re-render, which the panel now warns about. The first export check of a
+  session still takes about 25 seconds on a 15-spread album. A finished render asks for two export
+  checks that overlap, and the first answer is thrown away. The elapsed timer's once-a-second
+  redraw is untested.
 - CI: the engine pin at `5301ba3` holds on GitHub as well as locally. Run 41062213208 on `3c0ac25`
   passed all three jobs, including the native workspace job that had failed on all three earlier
   finished runs of this branch. Run 41076354641 on `13b90ce`, the first on `Album-Studio-2.0`,
