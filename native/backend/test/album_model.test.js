@@ -490,6 +490,16 @@ for (const [saved, rotation] of [
     assert.equal((await f.open()).photos[A1].rotation, rotation)
   })
 
+test('a project saved with no turns at all reads every photo as unturned, and gains none', async (t) => {
+  const f = album(t, (d) => delete d.workspace.imageRotations),
+    { photos } = await f.open()
+  assert.deepEqual(
+    [A1, B2, C3].map((id) => photos[id].rotation),
+    [0, 0, 0],
+  )
+  assert.equal('imageRotations' in f.data.workspace, false)
+})
+
 test('a photo with no placement or adjustment reads as null, one with them reads them', async (t) => {
   const f = album(t, (d) => {
       d.workspace.imagePlacements = { [A1]: { scale: 2 } }
