@@ -124,6 +124,20 @@ async function deliverPage() {
       assert.ok(found, `nothing on the page shows ${label}`)
       return found
     },
+    /** Everything inside the first element with this class, as drawn now. */
+    part(className: string): Node[] {
+      const nodes: Node[] | null = page.render(() => {
+        for (const node of walk(page.Deliver()))
+          if (node.props.class === className) return [...walk(node.props.children)]
+        return null
+      })
+      assert.ok(nodes, `nothing on the page has the class ${className}`)
+      return nodes
+    },
+    /** An event from the helper. */
+    event(name: string, data: unknown) {
+      vm.runInContext(`window.__asEvent(${JSON.stringify({ event: name, data })})`, context)
+    },
     /** The text of the first element with this class, as drawn now. */
     shows(className: string): string {
       const nodes: Node[] = page.render(() => [...walk(page.Deliver())])
@@ -200,4 +214,59 @@ test('a failed export check says why, and Check again asks again', async () => {
   assert.equal(page.shows('export-state'), 'Checking every sheet and photo…')
   page.time()
   assert.equal(page.asked('export.plan').length, 2)
+})
+
+const PATHS = {
+  cache: `${SHEETS}/.album-studio/export-cache.json`,
+  sheets: SHEETS,
+  high: '/Volumes/Prints/JPEG-High-Res',
+  low: '/Volumes/Prints/JPEG-Low-Res',
+  pdf: '/Volumes/Prints/Wedding - Low Res.pdf',
+}
+const STARTED = { jobId: 'job-1', total: 3, missingSheets: [], paths: PATHS }
+/** The export's bar and its line under it, as drawn now. */
+function counter(page: Awaited<ReturnType<typeof deliverPage>>): [unknown, string] {
+  const run = page.part('export-run')
+  const bar = run.find((node) => node.props['aria-label'] === 'Sheets exported')
+  const line = run.find((node) => node.props.class === 'job__line')
+  assert.ok(bar && line)
+  return [bar.props['aria-valuenow'], text(line.props.children)]
+}
+
+test('after a failed or stopped export the counter shows the sheets written, not the ones made', async () => {
+  for (const ending of [
+    { failed: 1, cancelled: false, results: [{ n: 3, state: 'failed', error: 'The disk is full.' }] },
+    { failed: 0, cancelled: true, results: [] },
+  ]) {
+    const page = await deliverPage()
+    page.open(SHEETS)
+    page.event('export.started', STARTED)
+    for (const n of [1, 2]) page.event('export.progress', { jobId: 'job-1', total: 3, state: 'prepared', n, index: n })
+    assert.equal(counter(page)[0], 2, 'while it runs, a sheet counts when it is made')
+    page.event('export.finished', { ...STARTED, done: 0, skipped: 0, ms: 9000, pdf: null, ...ending })
+    assert.deepEqual(counter(page), [0, '0 of 3 · 9 s'], JSON.stringify(ending))
+  }
+})
+
+test('a finished export counts the sheets it wrote and the ones already up to date', async () => {
+  const page = await deliverPage()
+  page.open(SHEETS)
+  page.event('export.started', STARTED)
+  page.event('export.progress', { jobId: 'job-1', total: 3, state: 'skipped', n: 1, index: 1 })
+  for (const n of [2, 3]) page.event('export.progress', { jobId: 'job-1', total: 3, state: 'prepared', n, index: n })
+  page.event('export.finished', {
+    ...STARTED,
+    done: 2,
+    skipped: 1,
+    failed: 0,
+    cancelled: false,
+    ms: 18000,
+    pdf: null,
+    results: [
+      { n: 1, state: 'skipped' },
+      { n: 2, state: 'done' },
+      { n: 3, state: 'done' },
+    ],
+  })
+  assert.deepEqual(counter(page), [3, '3 of 3 · 18 s'])
 })

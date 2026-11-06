@@ -176,6 +176,9 @@ function ExportPanel() {
   const canExport = canDeliver(states, k, busy, running.value)
   const checkFailed = exportPlanError.value
   const hold = exportHold(states, k, busy, running.value, checkFailed)
+  // While the run goes on a sheet counts when it is made; once it ends, only what it wrote counts, and a failed or
+  // stopped export publishes none of the sheets it made.
+  const exported = j?.finished ? j.finished.done + j.finished.skipped : (j?.index ?? 0)
 
   return (
     <section class="job" aria-labelledby="export-title">
@@ -269,13 +272,13 @@ function ExportPanel() {
 
       {j && (busy || j.finished) ? (
         <div class="export-run">
-          <Progress value={j.index} total={j.total || 1} label="Sheets exported" />
+          <Progress value={exported} total={j.total || 1} label="Sheets exported" />
           <p class="job__line">
             {j.phase === 'pdf' ? (
               'Writing the PDF…'
             ) : (
               <>
-                <b>{j.index}</b> of {j.total}
+                <b>{exported}</b> of {j.total}
                 {j.current ? ` · spread ${j.current}` : ''}
               </>
             )}
