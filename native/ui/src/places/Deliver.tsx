@@ -4,6 +4,7 @@
 import { CircleAlert, CircleCheck, FileText, FolderOpen, FolderOutput, Images, Play, Square } from 'lucide-preact'
 import { useEffect, useState } from 'preact/hooks'
 import { call } from '../bridge'
+import { useClock } from '../clock'
 import { canDeliver, exportHold, folderChangeNote } from '../delivery_logic'
 import { jobIssues } from '../job_report'
 import { edit, proofUrl } from '../edit'
@@ -57,16 +58,6 @@ function Progress({ value, total, label }: { value: number; total: number; label
       <span class="progress__bar" style={{ width: `${pct}%` }} />
     </div>
   )
-}
-
-function useClock(on: boolean) {
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => {
-    if (!on) return
-    const t = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(t)
-  }, [on])
-  return now
 }
 
 function RenderPanel() {
