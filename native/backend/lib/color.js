@@ -6,14 +6,15 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const zlib = require('zlib')
-const { cacheRoot } = require('./cache')
+const { cacheRoot, MAX_BUFFERED_BYTES } = require('./cache')
 const { createPrivateStage, finishPrivateStage } = require('./private_stage')
 /** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
 
 const MAX_PROFILE = 16 * 1024 * 1024
 const verifiedProfiles = new Map()
 const SRGB_POLICY = Object.freeze({ profile: 'srgb', intent: 'perceptual', bpc: false })
-const MAX_PSD_SOURCE_BYTES = 512 * 1024 * 1024
+// The engine's layered sheets reach 650 MB, and a PSD is at most 2 GB: any of them fits one verified read.
+const MAX_PSD_SOURCE_BYTES = MAX_BUFFERED_BYTES
 const MAX_COMPOSITE_BYTES = 512 * 1024 * 1024
 const LONG_LAYER_KEYS = new Set([
   'LMsk',
@@ -59,7 +60,7 @@ async function readPsdBuffer(file) {
     if (!opened.isFile() || !same(before, opened)) throw changed()
     if (opened.size > BigInt(MAX_PSD_SOURCE_BYTES))
       throw compositeError(
-        'source file exceeds the 512 MiB source-reading policy; save a smaller compatibility sheet or template in the editor',
+        'source file is 2 GiB or larger, past the source-reading policy; save a smaller compatibility sheet or template in the editor',
       )
     const buf = Buffer.allocUnsafe(Number(opened.size))
     let at = 0
@@ -842,7 +843,7 @@ async function psdPixels(psdPath, { buffer, inMemory = false } = {}) {
   const buf = buffer || (await readPsdBuffer(psdPath))
   if (buf.length > MAX_PSD_SOURCE_BYTES)
     throw compositeError(
-      'source file exceeds the 512 MiB source-reading policy; save a smaller compatibility sheet or template in the editor',
+      'source file is 2 GiB or larger, past the source-reading policy; save a smaller compatibility sheet or template in the editor',
     )
   const source = compositeMetadata(buf),
     profile = psdProfile(buf)

@@ -29,10 +29,14 @@ test('invalid source budgets and revisions fail before opening the source', asyn
   })
   for (const prefixBytes of [-1, 1.1, Infinity, 1024 * 1024 + 1])
     await assert.rejects(fileEvidence(file, { prefixBytes }), /bounded prefix/)
-  for (const maximum of [0, -1, 1.1, Infinity, 512 * 1024 * 1024 + 1])
+  for (const maximum of [0, -1, 1.1, Infinity, 2 ** 31])
     await assert.rejects(readVerifiedBuffer(file, sha('bytes'), maximum), /budget/)
   await assert.rejects(fileEvidence(file, { expectedDigest: 'old' }), /valid expected revision/)
   await assert.rejects(readVerifiedBuffer(file, 'old'), /expected revision/)
+})
+test('the largest budget a buffered read takes is the most one hash call can', async (t) => {
+  const file = fixture(t, 'bytes')
+  assert.deepEqual(await readVerifiedBuffer(file, sha('bytes'), 2 ** 31 - 1), Buffer.from('bytes'))
 })
 test('metadata evidence and buffered consumption both reject a different expected revision', async (t) => {
   const file = fixture(t, 'actual')

@@ -21,7 +21,7 @@ const { createPrivateStage, withPrivateStage } = require('./private_stage')
 const exclusive = require('./exclusive_rename')
 const { writeJpegPdf } = require('./pdf')
 const { outputName } = require('./sheet')
-const { psdPixels } = require('./color')
+const { psdPixels, MAX_PSD_SOURCE_BYTES } = require('./color')
 const { spreadHash, renderInputHash } = require('./render_inputs')
 const { spreadInputs } = require('./inputs')
 const { outputFolder, ownedSheetRecord, readRenderCache, verifiedSheetRecord } = require('./sheets')
@@ -73,7 +73,7 @@ async function sheetPixels(psdPath, options) {
 /** Write the print and/or review JPEGs of one sheet. */
 async function exportSheet(psdPath, targets, s, guard) {
   const sharp = getSharp()
-  const buffer = guard ? await readVerifiedBuffer(psdPath, guard.expectedDigest) : undefined
+  const buffer = guard ? await readVerifiedBuffer(psdPath, guard.expectedDigest, MAX_PSD_SOURCE_BYTES) : undefined
   const px = await sheetPixels(psdPath, buffer ? { buffer } : undefined)
   let result, failure
   try {

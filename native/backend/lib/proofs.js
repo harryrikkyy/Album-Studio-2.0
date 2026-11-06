@@ -163,8 +163,9 @@ async function recordSheetProof(album, ws, spread, sheetPath, options = {}) {
 
 /** A verified sheet composite decoded without retaining another full-size source copy. */
 async function bufferedSheetProof(sheetPath, digest) {
-  const bytes = await readVerifiedBuffer(sheetPath, digest || (await fileDigest(sheetPath)))
-  const px = await require('./color').psdPixels(sheetPath, { buffer: bytes, inMemory: true })
+  const { psdPixels, MAX_PSD_SOURCE_BYTES } = require('./color')
+  const bytes = await readVerifiedBuffer(sheetPath, digest || (await fileDigest(sheetPath)), MAX_PSD_SOURCE_BYTES)
+  const px = await psdPixels(sheetPath, { buffer: bytes, inMemory: true })
   try {
     const jpeg = await getSharp()(px.input, px.raw ? { raw: px.raw } : { failOn: 'warning' })
       .withIccProfile('srgb')

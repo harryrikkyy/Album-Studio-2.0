@@ -26,7 +26,7 @@ const C = (detail) =>
   `The CMYK sheet cannot be delivered safely (${detail}). Save a real compatibility composite with its CMYK profile, ` +
   'or convert and save an 8-bit RGB sheet in the editor.'
 const POLICY = E(
-  'source file exceeds the 512 MiB source-reading policy; save a smaller compatibility sheet or template in the editor',
+  'source file is 2 GiB or larger, past the source-reading policy; save a smaller compatibility sheet or template in the editor',
 )
 const NOT_RETAINED =
   'The editor render did not retain a verifiable colour profile. Save an 8-bit RGB sheet with its compatibility composite before delivery.'

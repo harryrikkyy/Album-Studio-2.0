@@ -152,15 +152,18 @@ async function readFileHeader(file, maximum) {
   })
 }
 
+// A buffered read hashes the whole file in one call, and one call takes at most 2^31 − 1 bytes.
+const MAX_BUFFERED_BYTES = 2 ** 31 - 1
+
 /** Decode bytes from the exact verified revision, rather than reopening a mutable path. */
 async function readVerifiedBuffer(file, expectedDigest, maximum = 512 * 1024 * 1024) {
   if (
     !Number.isSafeInteger(maximum) ||
     maximum < 1 ||
-    maximum > 512 * 1024 * 1024 ||
+    maximum > MAX_BUFFERED_BYTES ||
     !/^[a-f0-9]{64}$/.test(expectedDigest || '')
   )
-    throw new Error('Buffered source consumption requires an expected revision and a budget up to 512 MiB.')
+    throw new Error('Buffered source consumption requires an expected revision and a budget under 2 GiB.')
   const same = (a, b) => ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'].every((k) => a[k] === b[k])
   const changed = () =>
     Object.assign(
@@ -432,6 +435,7 @@ module.exports = {
   fileEvidence,
   readFileHeader,
   readVerifiedBuffer,
+  MAX_BUFFERED_BYTES,
   contentFileKey,
   contentKey,
   snapshotFile,
