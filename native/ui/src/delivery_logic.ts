@@ -10,16 +10,20 @@ export function canDeliver(
   return kinds.jpegs || states.every((state) => state === 'ready')
 }
 
-/** Why Export can't start, as a sentence for the panel, or null when it can or is already running. */
+/**
+ * Why Export can't start, as a sentence for the panel, or null when it can or is already running. `failed`: why the
+ * last check of the sheets and photos stopped, when it did.
+ */
 export function exportHold(
   states: readonly string[] | null,
   kinds: { jpegs: boolean; pdf: boolean },
   busy = false,
   rendering = false,
+  failed: string | null = null,
 ): string | null {
   if (busy || canDeliver(states, kinds, busy, rendering)) return null
   if (rendering) return 'Export unlocks when the render finishes.'
-  if (!states) return 'Checking every sheet and photo…'
+  if (!states) return failed ? `Couldn’t check the sheets and photos: ${failed}` : 'Checking every sheet and photo…'
   if (!states.length) return 'This album has no spreads yet.'
   if (!kinds.jpegs && !kinds.pdf) return 'Choose the JPEGs, the PDF or both.'
   if (states.includes('nosheet'))

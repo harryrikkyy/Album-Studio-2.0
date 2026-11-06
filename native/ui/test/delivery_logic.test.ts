@@ -73,6 +73,13 @@ test('Export gives a reason exactly when it is locked', () => {
           )
         }
 })
+test('a check that stopped says why, unless a render or an export is running', () => {
+  const failed = "ENOENT: no such file or directory, mkdir '/Volumes/Prints/Wedding sheets'"
+  assert.equal(exportHold(null, BOTH, false, false, failed), `Couldn’t check the sheets and photos: ${failed}`)
+  assert.equal(exportHold(null, BOTH, false, true, failed), 'Export unlocks when the render finishes.')
+  assert.equal(exportHold(null, BOTH, true, false, failed), null)
+  assert.equal(exportHold(null, BOTH, false, false, null), 'Checking every sheet and photo…')
+})
 test('a running export is shown by its own button, not as a lock', () => {
   assert.equal(exportHold(['todo'], BOTH, true), null)
   assert.equal(exportHold(null, BOTH, true), null)

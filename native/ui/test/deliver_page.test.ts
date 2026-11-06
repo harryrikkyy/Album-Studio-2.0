@@ -53,6 +53,7 @@ async function deliverPage() {
         "export { Deliver } from './src/places/Deliver'",
         "export { album } from './src/state'",
         "export { plan, planError } from './src/render'",
+        "export { loadExportPlan } from './src/exporting'",
         "export { render } from 'preact/hooks'",
       ].join('\n'),
       resolveDir: fileURLToPath(new URL('..', import.meta.url)),
@@ -75,7 +76,13 @@ async function deliverPage() {
   const source = bundle.outputFiles[0]?.text
   assert.ok(source)
   const sent: { id: number; method: string; params: Record<string, unknown> }[] = []
-  const later = () => 0
+  const timers = new Map<number, { fn: () => void; ms: number }>()
+  let nextTimer = 1
+  const later = (fn: () => void, ms = 0) => {
+    timers.set(nextTimer, { fn, ms })
+    return nextTimer++
+  }
+  const forget = (id: number) => void timers.delete(id)
   const context = vm.createContext({
     module: { exports: {} },
     exports: {},
@@ -84,10 +91,10 @@ async function deliverPage() {
     window: {
       ipc: { postMessage: (message: string) => sent.push(JSON.parse(message)) },
       setTimeout: later,
-      clearTimeout() {},
+      clearTimeout: forget,
     },
     setTimeout: later,
-    clearTimeout() {},
+    clearTimeout: forget,
   })
   vm.runInContext(source, context)
   const page = context.module.exports
@@ -117,7 +124,29 @@ async function deliverPage() {
       assert.ok(found, `nothing on the page shows ${label}`)
       return found
     },
+    /** The text of the first element with this class, as drawn now. */
+    shows(className: string): string {
+      const nodes: Node[] = page.render(() => [...walk(page.Deliver())])
+      const found = nodes.find((node) => node.props.class === className)
+      assert.ok(found, `nothing on the page has the class ${className}`)
+      return text(found.props.children)
+    },
     asked: (method: string) => sent.filter((m) => m.method === method).map((m) => m.params),
+    /** The helper's answer to the last request for `method`. */
+    reply(method: string, answer: { ok: true; result: unknown } | { ok: false; error: string }) {
+      const request = sent.filter((m) => m.method === method).at(-1)
+      assert.ok(request, `nothing asked for ${method}`)
+      vm.runInContext(`window.__asReply(${JSON.stringify({ id: request.id, ...answer })})`, context)
+    },
+    checkExport: () => page.loadExportPlan(),
+    /** Runs the short waits that are due: the check's 100 ms pause, not the bridge's request time limits. */
+    time() {
+      for (const [id, timer] of [...timers])
+        if (timer.ms < 1000) {
+          timers.delete(id)
+          timer.fn()
+        }
+    },
   }
 }
 
@@ -153,4 +182,22 @@ test('Change… waits while the render plan is checked, so the note on sheets le
   assert.deepEqual(page.asked('dialog.pickFolder'), [
     { title: 'Where print sheets are saved', directory: '/Volumes/Prints/Planned' },
   ])
+})
+
+const settled = () => new Promise((done) => setImmediate(done))
+
+test('a failed export check says why, and Check again asks again', async () => {
+  const page = await deliverPage()
+  const error = `ENOENT: no such file or directory, mkdir '${SHEETS}'`
+  page.open(SHEETS)
+  page.plan(null, error)
+  page.checkExport()
+  page.time()
+  page.reply('export.plan', { ok: false, error })
+  await settled()
+  assert.equal(page.shows('export-state'), `Couldn’t check the sheets and photos: ${error} Check again`)
+  ;(page.find('Check again').props.onClick as () => void)()
+  assert.equal(page.shows('export-state'), 'Checking every sheet and photo…')
+  page.time()
+  assert.equal(page.asked('export.plan').length, 2)
 })

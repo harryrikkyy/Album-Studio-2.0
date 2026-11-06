@@ -46,6 +46,8 @@ export const exportKinds = signal<{ jpegs: boolean; pdf: boolean }>({
   ...stored<Partial<{ jpegs: boolean; pdf: boolean }>>('as.exportKinds', {}),
 })
 export const exportPlanSig = signal<ExportPlan | null>(null)
+/** Why the last export check stopped, until the next one starts. */
+export const exportPlanError = signal<string | null>(null)
 export const exportJob = signal<ExportJob | null>(null)
 export const exporting = computed(() => !!exportJob.value && !exportJob.value.finished)
 
@@ -65,6 +67,7 @@ let planRequest = 0
 export function loadExportPlan() {
   const request = ++planRequest
   exportPlanSig.value = null
+  exportPlanError.value = null
   window.setTimeout(() => void checkExportPlan(request), 100)
 }
 
@@ -75,7 +78,10 @@ async function checkExportPlan(request: number) {
     const result = await call('export.plan', { album: a.path, ...exportSettings.value })
     if (request === planRequest && album.value?.path === a.path) exportPlanSig.value = result
   } catch (e) {
-    if (request === planRequest && album.value?.path === a.path) toast('error', (e as Error).message, 8000)
+    if (request === planRequest && album.value?.path === a.path) {
+      exportPlanError.value = (e as Error).message
+      toast('error', (e as Error).message, 8000)
+    }
   }
 }
 
@@ -174,4 +180,5 @@ effect(() => {
   planFor = p
   planRequest++
   exportPlanSig.value = null
+  exportPlanError.value = null
 })

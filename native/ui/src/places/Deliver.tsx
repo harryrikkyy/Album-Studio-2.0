@@ -12,6 +12,7 @@ import {
   cancelExport,
   exportJob,
   exportKinds,
+  exportPlanError,
   exportPlanSig,
   exportSettings,
   exporting,
@@ -173,7 +174,8 @@ function ExportPanel() {
   const toMake = counts.todo + counts.stale
   const states = p ? p.spreads.map((sp) => sp.state) : null
   const canExport = canDeliver(states, k, busy, running.value)
-  const hold = exportHold(states, k, busy, running.value)
+  const checkFailed = exportPlanError.value
+  const hold = exportHold(states, k, busy, running.value, checkFailed)
 
   return (
     <section class="job" aria-labelledby="export-title">
@@ -304,7 +306,17 @@ function ExportPanel() {
 
       <p class="export-state">
         {!p ? (
-          (hold ?? 'Checking…')
+          <>
+            {hold ?? 'Checking…'}
+            {checkFailed && !busy && !running.value ? (
+              <>
+                {' '}
+                <button type="button" class="link" onClick={() => loadExportPlan()}>
+                  Check again
+                </button>
+              </>
+            ) : null}
+          </>
         ) : (
           <>
             {counts.ready ? <span class="is-ok">{plural(counts.ready, 'spread')} exported</span> : null}
