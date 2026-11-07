@@ -39,35 +39,54 @@ function git(args, engine, extra = {}) {
   return command('git', ['-C', engine, ...args], extra)
 }
 
-export function readPin(file = DEFAULT_PIN) {
-  const pin = JSON.parse(readFileSync(file, 'utf8'))
-  const hash = (value, length) => typeof value === 'string' && new RegExp(`^[a-f0-9]{${length}}$`).test(value)
-  if (
-    pin.schema !== 1 ||
-    !hash(pin.commit, 40) ||
-    !hash(pin.baseCommit, 40) ||
-    !hash(pin.bundleSha256, 64) ||
-    !hash(pin.cargoLockSha256, 64) ||
-    !/^\d+\.\d+\.\d+$/.test(pin.rustToolchain) ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(pin.sourceDate) ||
-    !Array.isArray(pin.features) ||
-    pin.features.some((value) => !/^[a-z0-9_-]+$/.test(value))
+const isHash = (value, length) => typeof value === 'string' && new RegExp(`^[a-f0-9]{${length}}$`).test(value)
+
+/** Whether the pin's fixed fields hold what they must: schema 1, four hashes, a toolchain, a date and plain features. */
+function pinFieldsValid(pin) {
+  return (
+    pin.schema === 1 &&
+    isHash(pin.commit, 40) &&
+    isHash(pin.baseCommit, 40) &&
+    isHash(pin.bundleSha256, 64) &&
+    isHash(pin.cargoLockSha256, 64) &&
+    /^\d+\.\d+\.\d+$/.test(pin.rustToolchain) &&
+    /^\d{4}-\d{2}-\d{2}$/.test(pin.sourceDate) &&
+    Array.isArray(pin.features) &&
+    !pin.features.some((value) => !/^[a-z0-9_-]+$/.test(value))
   )
-    throw new Error('The engine pin manifest is invalid.')
-  const remote = new URL(pin.upstreamRepository)
-  if (remote.protocol !== 'https:' || remote.username || remote.password || remote.search || remote.hash)
-    throw new Error('Engine source must use a credential-free HTTPS URL.')
-  if (
-    typeof pin.bundle !== 'string' ||
-    ['.', '..'].includes(pin.bundle) ||
-    isAbsolute(pin.bundle) ||
-    pin.bundle.includes('/') ||
-    pin.bundle.includes('\\')
+}
+
+/** Whether the engine's source is plain HTTPS, with no user, password, query or fragment. */
+function credentialFree(remote) {
+  return remote.protocol === 'https:' && !remote.username && !remote.password && !remote.search && !remote.hash
+}
+
+/** Whether the bundle is named as a file beside the manifest: a plain name, not `.` or `..`. */
+function bundleBesideManifest(bundle) {
+  return (
+    typeof bundle === 'string' &&
+    !['.', '..'].includes(bundle) &&
+    !isAbsolute(bundle) &&
+    !bundle.includes('/') &&
+    !bundle.includes('\\')
   )
-    throw new Error('Engine bundle must be beside its manifest.')
+}
+
+/** The branch the bundle is read from, by default album-studio; anything but a full branch name is refused. */
+function branchRef(pin) {
   const bundleRef = pin.bundleRef ?? 'refs/heads/album-studio'
   if (typeof bundleRef !== 'string' || !bundleRef.startsWith('refs/heads/'))
     throw new Error('Engine bundle ref must name a fully qualified branch.')
+  return bundleRef
+}
+
+export function readPin(file = DEFAULT_PIN) {
+  const pin = JSON.parse(readFileSync(file, 'utf8'))
+  if (!pinFieldsValid(pin)) throw new Error('The engine pin manifest is invalid.')
+  if (!credentialFree(new URL(pin.upstreamRepository)))
+    throw new Error('Engine source must use a credential-free HTTPS URL.')
+  if (!bundleBesideManifest(pin.bundle)) throw new Error('Engine bundle must be beside its manifest.')
+  const bundleRef = branchRef(pin)
   command('git', ['check-ref-format', bundleRef])
   if (pin.contractsVersion !== undefined && pin.contractsVersion !== 1)
     throw new Error('The native contracts version is unsupported.')
