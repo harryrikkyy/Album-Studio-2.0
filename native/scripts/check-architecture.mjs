@@ -170,42 +170,55 @@ function unionStrings(type) {
   }
   return null
 }
+/** Both sides of `a ? b : c`, each once, or null when either side is dynamic. */
+function conditionalStrings(expression, source, seen) {
+  const a = staticStrings(expression.whenTrue, source, seen),
+    b = staticStrings(expression.whenFalse, source, seen)
+  return a && b ? [...new Set([...a, ...b])] : null
+}
+/** A function's parameter called `name`, by its literal type, else its default; undefined when it has none. */
+function parameterStrings(scope, name, source, next) {
+  const parameter = scope.parameters.find((item) => ts.isIdentifier(item.name) && item.name.text === name)
+  if (!parameter) return undefined
+  return (
+    unionStrings(parameter.type) || (parameter.initializer ? staticStrings(parameter.initializer, source, next) : null)
+  )
+}
+/** A file's or block's constant called `name`, by its type, else its value; undefined when it declares none. */
+function declarationStrings(scope, name, source, next) {
+  const declarations = ts.isSourceFile(scope) || ts.isBlock(scope) ? scope.statements : []
+  for (const statement of declarations)
+    if (ts.isVariableStatement(statement))
+      for (const declaration of statement.declarationList.declarations)
+        if (ts.isIdentifier(declaration.name) && declaration.name.text === name)
+          return (
+            unionStrings(declaration.type) ||
+            (declaration.initializer ? staticStrings(declaration.initializer, source, next) : null)
+          )
+  return undefined
+}
+/** A name's strings from the nearest scope that declares it, a parameter before a constant; null when none does. */
+function identifierStrings(expression, source, seen) {
+  const name = expression.text,
+    next = new Set([...seen, name])
+  for (let scope = expression.parent; scope; scope = scope.parent) {
+    if (ts.isFunctionLike(scope)) {
+      const parameter = parameterStrings(scope, name, source, next)
+      if (parameter !== undefined) return parameter
+    }
+    const declared = declarationStrings(scope, name, source, next)
+    if (declared !== undefined) return declared
+  }
+  return null
+}
 function staticStrings(expression, source, seen = new Set()) {
   const text = literal(expression)
   if (text !== null) return [text]
   if (!expression) return null
   if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression) || ts.isSatisfiesExpression(expression))
     return staticStrings(expression.expression, source, seen)
-  if (ts.isConditionalExpression(expression)) {
-    const a = staticStrings(expression.whenTrue, source, seen),
-      b = staticStrings(expression.whenFalse, source, seen)
-    return a && b ? [...new Set([...a, ...b])] : null
-  }
-  if (ts.isIdentifier(expression) && !seen.has(expression.text)) {
-    const next = new Set([...seen, expression.text])
-    for (let scope = expression.parent; scope; scope = scope.parent) {
-      if (ts.isFunctionLike(scope)) {
-        const parameter = scope.parameters.find(
-          (item) => ts.isIdentifier(item.name) && item.name.text === expression.text,
-        )
-        if (parameter)
-          return (
-            unionStrings(parameter.type) ||
-            (parameter.initializer ? staticStrings(parameter.initializer, source, next) : null)
-          )
-      }
-      const declarations = ts.isSourceFile(scope) || ts.isBlock(scope) ? scope.statements : []
-      for (const statement of declarations)
-        if (ts.isVariableStatement(statement))
-          for (const declaration of statement.declarationList.declarations) {
-            if (ts.isIdentifier(declaration.name) && declaration.name.text === expression.text)
-              return (
-                unionStrings(declaration.type) ||
-                (declaration.initializer ? staticStrings(declaration.initializer, source, next) : null)
-              )
-          }
-    }
-  }
+  if (ts.isConditionalExpression(expression)) return conditionalStrings(expression, source, seen)
+  if (ts.isIdentifier(expression) && !seen.has(expression.text)) return identifierStrings(expression, source, seen)
   return null
 }
 function protocolUse(source, root, file) {
@@ -251,36 +264,47 @@ function protocolUse(source, root, file) {
   visit(source)
   return { calls, events, dynamicCalls, dynamicEvents }
 }
-function usesValidator(source, root, file, runtime) {
+/** Adds the names an import of the validator binds: its default, its named imports or its namespace. */
+function importBindings(statement, bindings) {
+  if (statement.importClause?.name) bindings.add(statement.importClause.name.text)
+  const named = statement.importClause?.namedBindings
+  if (named && ts.isNamedImports(named)) for (const item of named.elements) bindings.add(item.name.text)
+  else if (named && ts.isNamespaceImport(named)) bindings.add(named.name.text)
+}
+/** Adds the names a `require` of the validator binds in one variable statement: the name, or those destructured. */
+function requireBindings(statement, root, file, runtime, bindings) {
+  for (const declaration of statement.declarationList.declarations) {
+    const call = declaration.initializer
+    if (
+      !call ||
+      !ts.isCallExpression(call) ||
+      !ts.isIdentifier(call.expression) ||
+      call.expression.text !== 'require' ||
+      resolveLocal(root, file, literal(call.arguments[0]) || '') !== runtime
+    )
+      continue
+    if (ts.isIdentifier(declaration.name)) bindings.add(declaration.name.text)
+    else if (ts.isObjectBindingPattern(declaration.name))
+      for (const element of declaration.name.elements)
+        if (ts.isIdentifier(element.name)) bindings.add(element.name.text)
+  }
+}
+/** The names a file's top level binds to the runtime validator, by import or by require. */
+function validatorBindings(source, root, file, runtime) {
   const bindings = new Set()
   for (const statement of source.statements) {
     if (
       ts.isImportDeclaration(statement) &&
       literal(statement.moduleSpecifier) !== null &&
       resolveLocal(root, file, literal(statement.moduleSpecifier)) === runtime
-    ) {
-      if (statement.importClause?.name) bindings.add(statement.importClause.name.text)
-      const named = statement.importClause?.namedBindings
-      if (named && ts.isNamedImports(named)) for (const item of named.elements) bindings.add(item.name.text)
-      else if (named && ts.isNamespaceImport(named)) bindings.add(named.name.text)
-    }
-    if (ts.isVariableStatement(statement))
-      for (const declaration of statement.declarationList.declarations) {
-        const call = declaration.initializer
-        if (
-          !call ||
-          !ts.isCallExpression(call) ||
-          !ts.isIdentifier(call.expression) ||
-          call.expression.text !== 'require' ||
-          resolveLocal(root, file, literal(call.arguments[0]) || '') !== runtime
-        )
-          continue
-        if (ts.isIdentifier(declaration.name)) bindings.add(declaration.name.text)
-        else if (ts.isObjectBindingPattern(declaration.name))
-          for (const element of declaration.name.elements)
-            if (ts.isIdentifier(element.name)) bindings.add(element.name.text)
-      }
+    )
+      importBindings(statement, bindings)
+    if (ts.isVariableStatement(statement)) requireBindings(statement, root, file, runtime, bindings)
   }
+  return bindings
+}
+/** Whether any call in the file starts, down a property chain, from one of these names. */
+function callsBinding(source, bindings) {
   let called = false
   const visit = (node) => {
     if (ts.isCallExpression(node)) {
@@ -292,6 +316,9 @@ function usesValidator(source, root, file, runtime) {
   }
   visit(source)
   return called
+}
+function usesValidator(source, root, file, runtime) {
+  return callsBinding(source, validatorBindings(source, root, file, runtime))
 }
 function pointer(schema, ref) {
   if (typeof ref === 'object' && ref) ref = ref.$ref
