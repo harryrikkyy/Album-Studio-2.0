@@ -93,8 +93,8 @@ async function blurredMAE(fileA, fileB, width, height) {
   return s / a.length
 }
 
-async function main() {
-  const args = parseArgs(process.argv.slice(2))
+/** The reference and candidate paths, or the usage line or 'Not found' and exit 2, the reference checked first. */
+function inputPaths(args) {
   if (args._.length < 2) {
     console.error('Usage: node scripts/colormatch.js <reference> <candidate> [--out dir] [--threshold N]')
     process.exit(2)
@@ -106,25 +106,22 @@ async function main() {
       process.exit(2)
     }
   }
+  return [refPath, candPath]
+}
 
-  const refInfo = await loadInfo(refPath)
-  const candInfo = await loadInfo(candPath)
+// Canonical comparison size = the SMALLER image's dimensions (downscale the
+// larger one to match). Comparing at the larger size would upscale a low-res
+// proof and the resulting blur — not real divergence — would dominate the
+// error. Downscaling the sharp one makes both equally soft, isolating true
+// colour/layout differences.
+function comparisonSize(refInfo, candInfo) {
+  const small = refInfo.width * refInfo.height <= candInfo.width * candInfo.height ? refInfo : candInfo
+  return { width: small.width, height: small.height }
+}
 
-  // Canonical comparison size = the SMALLER image's dimensions (downscale the
-  // larger one to match). Comparing at the larger size would upscale a low-res
-  // proof and the resulting blur — not real divergence — would dominate the
-  // error. Downscaling the sharp one makes both equally soft, isolating true
-  // colour/layout differences.
-  const refPixels = refInfo.width * refInfo.height
-  const candPixels = candInfo.width * candInfo.height
-  const small = refPixels <= candPixels ? refInfo : candInfo
-  const W = small.width
-  const H = small.height
-  const ref = await rawRGB(refPath, W, H)
-  const cand = await rawRGB(candPath, W, H)
-
-  const n = W * H
-  const thr = args.threshold
+/** Per-channel error sums over two raw RGB buffers, and a heatmap of each pixel's largest channel delta. */
+function pixelStats(ref, cand, threshold) {
+  const n = ref.length / 3
   const sumAbs = [0, 0, 0]
   const sumSigned = [0, 0, 0]
   const sumSq = [0, 0, 0]
@@ -145,48 +142,46 @@ async function main() {
       if (ad > pixMax) pixMax = ad
     }
     if (pixMax > maxDelta) maxDelta = pixMax
-    if (pixMax > thr) overThreshold++
+    if (pixMax > threshold) overThreshold++
     heat[p] = Math.min(255, pixMax)
   }
 
-  const mae = sumAbs.map((s) => s / n)
-  const signed = sumSigned.map((s) => s / n)
-  const rmse = sumSq.map((s) => Math.sqrt(s / n))
-  const overallMAE = (mae[0] + mae[1] + mae[2]) / 3
-  const overPct = (overThreshold / n) * 100
-  const maxSignedBias = Math.max(...signed.map(Math.abs))
+  return {
+    mae: sumAbs.map((s) => s / n),
+    signed: sumSigned.map((s) => s / n),
+    rmse: sumSq.map((s) => Math.sqrt(s / n)),
+    maxDelta,
+    overThreshold,
+    heat,
+  }
+}
 
-  // Edge-vs-structural check: re-compare with a light blur on BOTH. If the
-  // error collapses, the residual is high-frequency (resolution / JPEG /
-  // resampling at edges) — harmless for a preview. If it stays high, the
-  // difference is structural (layout/crop/colour) — the kind that matters.
-  const blurMae = await blurredMAE(refPath, candPath, W, H)
+const overallOf = (mae) => (mae[0] + mae[1] + mae[2]) / 3
+const describe = (info) =>
+  `${info.width}×${info.height}  space=${info.space}  icc=${info.hasProfile ? 'embedded' : 'none'}  ${info.density || '?'}dpi`
 
-  // ── Report ──────────────────────────────────────────────────
+function printReport(refInfo, candInfo, size, stats, threshold, blurMae) {
   const fmt = (a) => a.map((v) => v.toFixed(2)).join(' / ')
+  const overPct = (stats.overThreshold / (size.width * size.height)) * 100
   console.log('\n── colormatch ─────────────────────────────────────')
   console.log('reference :', refInfo.file)
-  console.log(
-    '            ',
-    `${refInfo.width}×${refInfo.height}  space=${refInfo.space}  icc=${refInfo.hasProfile ? 'embedded' : 'none'}  ${refInfo.density || '?'}dpi`,
-  )
+  console.log('            ', describe(refInfo))
   console.log('candidate :', candInfo.file)
-  console.log(
-    '            ',
-    `${candInfo.width}×${candInfo.height}  space=${candInfo.space}  icc=${candInfo.hasProfile ? 'embedded' : 'none'}  ${candInfo.density || '?'}dpi`,
-  )
-  console.log('compared at:', `${W}×${H}  (both resized to the smaller image)`)
+  console.log('            ', describe(candInfo))
+  console.log('compared at:', `${size.width}×${size.height}  (both resized to the smaller image)`)
   console.log('────────────────────────────────────────────────────')
-  console.log('mean ABS error  R/G/B :', fmt(mae), ' (0–255)')
-  console.log('mean SIGNED err R/G/B :', fmt(signed), ' (cand − ref; systematic shift = profile/gamma)')
-  console.log('RMSE            R/G/B :', fmt(rmse))
-  console.log('overall MAE           :', overallMAE.toFixed(2))
-  console.log('max channel delta     :', maxDelta)
-  console.log(`pixels Δ>${thr}            :`, overPct.toFixed(2) + '%')
+  console.log('mean ABS error  R/G/B :', fmt(stats.mae), ' (0–255)')
+  console.log('mean SIGNED err R/G/B :', fmt(stats.signed), ' (cand − ref; systematic shift = profile/gamma)')
+  console.log('RMSE            R/G/B :', fmt(stats.rmse))
+  console.log('overall MAE           :', overallOf(stats.mae).toFixed(2))
+  console.log('max channel delta     :', stats.maxDelta)
+  console.log(`pixels Δ>${threshold}            :`, overPct.toFixed(2) + '%')
   console.log('MAE after blur (both) :', blurMae.toFixed(2), ' (≪ MAE ⇒ residual is edges/resolution, not structure)')
   console.log('────────────────────────────────────────────────────')
+}
 
-  // ── Diagnosis heuristics ─────────────────────────────────────
+// ── Diagnosis heuristics ─────────────────────────────────────
+function printDiagnosis(refInfo, candInfo, maxSignedBias) {
   if (refInfo.space !== candInfo.space) {
     console.log('⚠ colourspace differs (' + refInfo.space + ' vs ' + candInfo.space + ') — likely a conversion gap.')
   }
@@ -200,55 +195,80 @@ async function main() {
       `⚠ systematic colour shift detected (≈${maxSignedBias.toFixed(1)} on one channel). This is a profile/gamma mismatch, not noise — fixable by aligning colour management.`,
     )
   }
+}
 
-  // Verdict. Judged on what actually matters for a faithful preview:
-  //   • colour alignment (signed bias near zero)
-  //   • overall magnitude (MAE)
-  //   • whether the residual is structural or just edge/resolution (blurMae)
-  // Raw "% pixels over threshold" is deliberately NOT a hard gate: comparing
-  // a soft proof against a sharp downscaled export always inflates it without
-  // meaning the layout/colour differ.
+// Verdict. Judged on what actually matters for a faithful preview:
+//   • colour alignment (signed bias near zero)
+//   • overall magnitude (MAE)
+//   • whether the residual is structural or just edge/resolution (blurMae)
+// Raw "% pixels over threshold" is deliberately NOT a hard gate: comparing
+// a soft proof against a sharp downscaled export always inflates it without
+// meaning the layout/colour differ.
+function verdictOf(overallMAE, maxSignedBias, blurMae) {
   const colorAligned = maxSignedBias < 3
   const structural = blurMae > 6 // error survives a blur ⇒ real structural diff
-  let verdict, code
-  if (overallMAE < 4 && colorAligned) {
-    verdict = '✅ STRONG MATCH — preview is faithful to the final.'
-    code = 0
-  } else if (colorAligned && !structural) {
-    verdict = `🟢 MATCH — colour + layout align; residual (MAE ${overallMAE.toFixed(1)}, blur ${blurMae.toFixed(1)}) is resolution/edge detail, harmless for a preview.`
-    code = 0
-  } else if (overallMAE < 12 && colorAligned) {
-    verdict = '🟡 CLOSE — minor structural residual; usable, worth a glance at the heatmap.'
-    code = 1
-  } else {
-    verdict = '🔴 DIVERGENT — preview ≠ final today. Resolve colour management / layout before building on it.'
-    code = 1
+  if (overallMAE < 4 && colorAligned) return { verdict: '✅ STRONG MATCH — preview is faithful to the final.', code: 0 }
+  if (colorAligned && !structural) {
+    return {
+      verdict: `🟢 MATCH — colour + layout align; residual (MAE ${overallMAE.toFixed(1)}, blur ${blurMae.toFixed(1)}) is resolution/edge detail, harmless for a preview.`,
+      code: 0,
+    }
   }
-  console.log('verdict:', verdict)
+  if (overallMAE < 12 && colorAligned) {
+    return { verdict: '🟡 CLOSE — minor structural residual; usable, worth a glance at the heatmap.', code: 1 }
+  }
+  return {
+    verdict: '🔴 DIVERGENT — preview ≠ final today. Resolve colour management / layout before building on it.',
+    code: 1,
+  }
+}
 
-  // ── Write diff artifacts ─────────────────────────────────────
-  if (args.out) {
-    fs.mkdirSync(args.out, { recursive: true })
-    const heatPath = path.join(args.out, 'diff-heatmap.png')
-    await sharp(heat, { raw: { width: W, height: H, channels: 1 } })
-      .png()
-      .toFile(heatPath)
-    // Side-by-side: reference | candidate, both at reference size.
-    const sbsPath = path.join(args.out, 'side-by-side.png')
-    const refPng = await sharp(refPath).resize(W, H, { fit: 'fill' }).png().toBuffer()
-    const candPng = await sharp(candPath).resize(W, H, { fit: 'fill' }).png().toBuffer()
-    await sharp({ create: { width: W * 2 + 8, height: H, channels: 3, background: '#000' } })
-      .composite([
-        { input: refPng, left: 0, top: 0 },
-        { input: candPng, left: W + 8, top: 0 },
-      ])
-      .png()
-      .toFile(sbsPath)
-    console.log('\nwrote:', heatPath)
-    console.log('wrote:', sbsPath)
-  } else {
-    console.log('\n(tip: add --out <dir> to write a diff heatmap + side-by-side)')
-  }
+// ── Write diff artifacts ─────────────────────────────────────
+async function writeArtifacts(out, heat, refPath, candPath, size) {
+  const { width: W, height: H } = size
+  fs.mkdirSync(out, { recursive: true })
+  const heatPath = path.join(out, 'diff-heatmap.png')
+  await sharp(heat, { raw: { width: W, height: H, channels: 1 } })
+    .png()
+    .toFile(heatPath)
+  // Side-by-side: reference | candidate, both at reference size.
+  const sbsPath = path.join(out, 'side-by-side.png')
+  const refPng = await sharp(refPath).resize(W, H, { fit: 'fill' }).png().toBuffer()
+  const candPng = await sharp(candPath).resize(W, H, { fit: 'fill' }).png().toBuffer()
+  await sharp({ create: { width: W * 2 + 8, height: H, channels: 3, background: '#000' } })
+    .composite([
+      { input: refPng, left: 0, top: 0 },
+      { input: candPng, left: W + 8, top: 0 },
+    ])
+    .png()
+    .toFile(sbsPath)
+  console.log('\nwrote:', heatPath)
+  console.log('wrote:', sbsPath)
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2))
+  const [refPath, candPath] = inputPaths(args)
+  const refInfo = await loadInfo(refPath)
+  const candInfo = await loadInfo(candPath)
+  const size = comparisonSize(refInfo, candInfo)
+  const ref = await rawRGB(refPath, size.width, size.height)
+  const cand = await rawRGB(candPath, size.width, size.height)
+  const stats = pixelStats(ref, cand, args.threshold)
+  const maxSignedBias = Math.max(...stats.signed.map(Math.abs))
+
+  // Edge-vs-structural check: re-compare with a light blur on BOTH. If the
+  // error collapses, the residual is high-frequency (resolution / JPEG /
+  // resampling at edges) — harmless for a preview. If it stays high, the
+  // difference is structural (layout/crop/colour) — the kind that matters.
+  const blurMae = await blurredMAE(refPath, candPath, size.width, size.height)
+
+  printReport(refInfo, candInfo, size, stats, args.threshold, blurMae)
+  printDiagnosis(refInfo, candInfo, maxSignedBias)
+  const { verdict, code } = verdictOf(overallOf(stats.mae), maxSignedBias, blurMae)
+  console.log('verdict:', verdict)
+  if (args.out) await writeArtifacts(args.out, stats.heat, refPath, candPath, size)
+  else console.log('\n(tip: add --out <dir> to write a diff heatmap + side-by-side)')
   console.log('')
   process.exit(code)
 }
