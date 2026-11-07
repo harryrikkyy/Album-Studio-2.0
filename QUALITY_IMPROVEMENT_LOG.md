@@ -194,6 +194,41 @@ folder next recovers it first (`4e25a87`). `Deliver.tsx` had no tests; a new fil
 with stand-in hooks, and interface tests rose from 76 to 82. `ExportPanel`'s complexity rose from 58 to
 65 and `Deliver`'s from 29 to 30.
 
+Phase 4b-5 split the 10 functions above complexity 20 in the tool scripts and one test fixture
+(`audit_templates.js`, `colormatch.js`, `generate-contract-types.mjs`, `generate-native-contracts.mjs`,
+`engine.mjs`, `check-architecture.mjs` and the backend's `color_edge_fixtures.js`) into named helpers,
+with no behaviour change. The architecture check's main function fell from 135 to 6, and nothing
+outside the interface is above 20 now: the 14 left are all in `native/ui`, for phase 5. As before,
+each function was pinned first from exact branch marks on a copy of the old code: the tests reached 460
+of the 801 branch outcomes before and 787 now. The 14 left can't be reached. Thirteen are in the
+template audit, because ag-psd, which reads the templates, always gives a layer a blend mode, a text
+layer a style and a font, and an adjustment a type; one is in the architecture check, an import whose
+bindings are neither names nor a namespace. The template audit and the colour match report had no tests
+before. Shared tests rose from 243 to 401 and backend tests by 18; shared coverage rose from 95.5% to
+96.8% of lines and from 89.1% to 93.7% of branches, and backend coverage is 97.0% and 93.2%.
+
+Both kinds of mutant ran on every pin file. On the old functions, 489 of 495 mutants that change an
+operator or a value were caught, and 460 of 666 that drop an `await`, swap neighbouring statements,
+delete one or reorder a condition's operands, counting the rows written for them. A mutant that timed
+out counts only where it was confirmed to hang, still running at 60 seconds. Each of the others has a
+stated reason in the evidence, mostly operands with no side effects, statements that don't touch each
+other, or the unreachable outcomes above. Each split was then compared with the original, with 0
+differences: 300 template libraries, 500 image pairs, 124,416 raw PSD files, the real schema and 20,000
+random ones, 20,000 engine pins, 50,000 files and 50,000 validator call sites, and the real repository
+and 2,000 miniature ones through the architecture check, which now takes 84% of its old time (621 ms
+against 736). Of 640 sampled mutants of the new code, 547 were caught by the comparison aimed at them
+and 15 by the pins; 78 are equivalent. Two comparisons were widened where a mutant the pins caught had
+got past them: values that aren't calls, for the protocol-name reader, and an empty or false bundle
+reference, for the engine pin.
+
+Pinning found three real bugs, each fixed after the unchanged split with a test that failed first. The
+template audit looked for an effect called `bevelEmboss`, but ag-psd calls it `bevel`, so a bevel was
+counted nowhere (`53cc556`); and it counted the effects of a layer whose effects are switched off,
+which Photoshop doesn't draw (`04336dc`). `colormatch` read `--threshold 0` as 10 (`727f9f2`). Testing
+stays at 8, because its target needs the component, accessibility and rule tests of phase 5.
+Readability stays at 7: no function outside the interface is above 20 now, but the 14 interface
+functions wait for phase 5, and the long lines and the strict typecheck for 4c and 4d.
+
 ## Phases
 
 | Phase | Status |
@@ -207,7 +242,8 @@ with stand-in hooks, and interface tests rose from 76 to 82. `ExportPanel`'s com
 | 4b-2. Verified reads, publication and locking | Done 2026-10-30 |
 | 4b-3. Rendering, colour, PDF and proofs | Done 2026-10-31 |
 | 4b-4. Albums, projects, account and server | Done 2026-11-06 |
-| 4b-5, 4c, 4d, 5–7 | Not started |
+| 4b-5. Tool scripts and a test fixture | Done 2026-11-07 |
+| 4c, 4d, 5–7 | Not started |
 
 ## Open items
 
@@ -269,6 +305,11 @@ with stand-in hooks, and interface tests rose from 76 to 82. `ExportPanel`'s com
   pinned at 1,000,000 and 1,250,000 but not just above; a few constants pass the whole suite when
   moved by one (the server's default of 128, the temporary project name, `preflight`'s pixel limits);
   and a comment in `preflight` now sits above the wrong function.
+- Phase 4 (from 4b-5): ag-psd refuses CMYK and Lab files, so the template audit's 'Not RGB
+  (CMYK/Lab)' row can only count greyscale, and a CMYK template shows as a failed file naming its
+  mode; counting it needs a decision about layers that can't be read. The 14 outcomes no input
+  reaches are left as written. A policy given to the architecture check replaces the default whole
+  and must name `forbiddenPackages`; without it the check throws on the first package import.
 - Deliver (from 4b-4's export fixes and review): sheets stay in the folder they were rendered in,
   so a new output folder means a re-render, which the panel warns about; the warning counts only
   current and changed sheets, so rendered spreads that are now blocked (a template drive unplugged,
