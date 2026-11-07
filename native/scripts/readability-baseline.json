@@ -38,9 +38,6 @@
   "native/backend/test/color_composite_boundaries.test.js": {
     "max-len": 2
   },
-  "native/backend/test/color_edge_fixtures.js": {
-    "complexity": 1
-  },
   "native/backend/test/delivery_transaction.test.js": {
     "max-len": 4
   },

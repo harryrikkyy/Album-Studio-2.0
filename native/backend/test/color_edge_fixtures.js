@@ -225,6 +225,117 @@ function rgbLutProfile(version = 4) {
   return Buffer.concat([header, ...bodies])
 }
 
+/** The 26-byte file header. */
+function psdHeader(version, channels, height, width, depth, mode) {
+  const header = Buffer.alloc(26)
+  header.write('8BPS')
+  header.writeUInt16BE(version, 4)
+  header.writeUInt16BE(channels, 12)
+  header.writeUInt32BE(height, 14)
+  header.writeUInt32BE(width, 18)
+  header.writeUInt16BE(depth, 22)
+  header.writeUInt16BE(mode, 24)
+  return header
+}
+
+/** The image resources, the ICC profile (1039) then the version info (1057), after their length. */
+function psdResources(profile, realMerged) {
+  const mergedInfo = Buffer.alloc(17)
+  mergedInfo.writeUInt32BE(1)
+  mergedInfo[4] = realMerged ? 1 : 0
+  mergedInfo.writeUInt32BE(1, 13)
+  const resources = Buffer.concat([
+      ...(profile ? [resource(1039, profile)] : []),
+      ...(realMerged !== null ? [resource(1057, mergedInfo)] : []),
+    ]),
+    resourceLength = Buffer.alloc(4)
+  resourceLength.writeUInt32BE(resources.length)
+  return Buffer.concat([resourceLength, resources])
+}
+
+/** The samples as planes, one channel after another; CMYK is stored inverted, unpremultiplied by a fifth alpha. */
+function planarSamples(values, { channels, mode, depth, width, height }) {
+  const sampleBytes = depth / 8,
+    pixels = width * height,
+    maximum = depth === 8 ? 255 : 65535
+  const planar = Buffer.alloc(pixels * channels * sampleBytes)
+  for (let c = 0; c < channels; c++)
+    for (let i = 0; i < pixels; i++) {
+      let value = values[i * channels + c]
+      if (mode === 4 && c < 4)
+        value = maximum - (channels === 5 ? Math.round((value * values[i * channels + 4]) / maximum) : value)
+      const at = (c * pixels + i) * sampleBytes
+      if (depth === 16) planar.writeUInt16BE(value, at)
+      else planar[at] = value
+    }
+  return planar
+}
+
+/** PackBits, row by row: the row lengths (4 bytes each in version 2, else 2), then the packed rows. */
+function packBitsRows(planar, { channels, height, rowBytes, version }) {
+  const rows = [],
+    countBytes = version === 2 ? 4 : 2,
+    counts = Buffer.alloc(channels * height * countBytes)
+  for (let row = 0; row < channels * height; row++) {
+    const input = planar.subarray(row * rowBytes, (row + 1) * rowBytes),
+      pieces = []
+    for (let at = 0; at < input.length;) {
+      let run = 1
+      while (run < 128 && at + run < input.length && input[at + run] === input[at]) run++
+      if (run >= 3) {
+        pieces.push(Buffer.from([257 - run, input[at]]))
+        at += run
+      } else {
+        const size = Math.min(128, input.length - at)
+        pieces.push(Buffer.from([size - 1]), input.subarray(at, at + size))
+        at += size
+      }
+    }
+    const packed = Buffer.concat(pieces)
+    if (countBytes === 4) counts.writeUInt32BE(packed.length, row * countBytes)
+    else counts.writeUInt16BE(packed.length, row * countBytes)
+    rows.push(packed)
+  }
+  return Buffer.concat([counts, ...rows])
+}
+
+/** Zip (2) or zip with each row's samples as differences from the one before (3). */
+function deflatePlanes(planar, { compression, channels, height, width, depth }) {
+  const sampleBytes = depth / 8,
+    predicted = Buffer.from(planar),
+    rowBytes = width * sampleBytes
+  if (compression === 3)
+    for (let row = 0; row < channels * height; row++)
+      for (let x = width - 1; x > 0; x--) {
+        const at = row * rowBytes + x * sampleBytes
+        if (depth === 8) predicted[at] = (predicted[at] - predicted[at - 1]) & 255
+        else predicted.writeUInt16BE((predicted.readUInt16BE(at) - predicted.readUInt16BE(at - 2)) & 65535, at)
+      }
+  return zlib.deflateSync(predicted)
+}
+
+/** The layer section: empty, or, for merged transparency, one empty layer behind a negative count. */
+function alphaLayerSection(version, alphaDeclared) {
+  const lengthBytes = version === 2 ? 8 : 4
+  if (!alphaDeclared) return Buffer.alloc(lengthBytes)
+  // A negative layer count, rather than simply the fifth channel, identifies merged
+  // transparency. Include one valid empty layer record (no channel data), with an empty
+  // mask/blend-range/name block and the global-mask length.
+  const info = Buffer.alloc(48)
+  info.writeInt16BE(-1)
+  info.write('8BIM', 20)
+  info.write('norm', 24)
+  info[28] = 255
+  info.writeUInt32BE(12, 32)
+  const body = Buffer.concat([Buffer.alloc(lengthBytes), info, Buffer.alloc(4)])
+  if (version === 2) body.writeBigUInt64BE(BigInt(info.length))
+  else body.writeUInt32BE(info.length)
+  const size = Buffer.alloc(lengthBytes)
+  if (version === 2) size.writeBigUInt64BE(BigInt(body.length))
+  else size.writeUInt32BE(body.length)
+  return Buffer.concat([size, body])
+}
+
 /** Layerless PSD by the published format; channels are planar and 16-bit values big-endian. */
 function rawPsd(
   file,
@@ -242,101 +353,25 @@ function rawPsd(
     alphaDeclared = channels === 5,
   },
 ) {
-  const sampleBytes = depth / 8,
-    pixels = width * height,
-    maximum = depth === 8 ? 255 : 65535
-  const header = Buffer.alloc(26)
-  header.write('8BPS')
-  header.writeUInt16BE(version, 4)
-  header.writeUInt16BE(channels, 12)
-  header.writeUInt32BE(height, 14)
-  header.writeUInt32BE(width, 18)
-  header.writeUInt16BE(depth, 22)
-  header.writeUInt16BE(mode, 24)
-  const mergedInfo = Buffer.alloc(17)
-  mergedInfo.writeUInt32BE(1)
-  mergedInfo[4] = realMerged ? 1 : 0
-  mergedInfo.writeUInt32BE(1, 13)
-  const resources = Buffer.concat([
-      ...(profile ? [resource(1039, profile)] : []),
-      ...(realMerged !== null ? [resource(1057, mergedInfo)] : []),
-    ]),
-    resourceLength = Buffer.alloc(4)
-  resourceLength.writeUInt32BE(resources.length)
-  const planar = Buffer.alloc(pixels * channels * sampleBytes)
-  for (let c = 0; c < channels; c++)
-    for (let i = 0; i < pixels; i++) {
-      let value = values[i * channels + c]
-      if (mode === 4 && c < 4)
-        value = maximum - (channels === 5 ? Math.round((value * values[i * channels + 4]) / maximum) : value)
-      const at = (c * pixels + i) * sampleBytes
-      if (depth === 16) planar.writeUInt16BE(value, at)
-      else planar[at] = value
-    }
+  const header = psdHeader(version, channels, height, width, depth, mode),
+    resources = psdResources(profile, realMerged),
+    planar = planarSamples(values, { channels, mode, depth, width, height })
   let encoded = planar
-  if (compression === 1) {
-    const rows = [],
-      countBytes = version === 2 ? 4 : 2,
-      counts = Buffer.alloc(channels * height * countBytes),
-      rowBytes = width * sampleBytes
-    for (let row = 0; row < channels * height; row++) {
-      const input = planar.subarray(row * rowBytes, (row + 1) * rowBytes),
-        pieces = []
-      for (let at = 0; at < input.length;) {
-        let run = 1
-        while (run < 128 && at + run < input.length && input[at + run] === input[at]) run++
-        if (run >= 3) {
-          pieces.push(Buffer.from([257 - run, input[at]]))
-          at += run
-        } else {
-          const size = Math.min(128, input.length - at)
-          pieces.push(Buffer.from([size - 1]), input.subarray(at, at + size))
-          at += size
-        }
-      }
-      const packed = Buffer.concat(pieces)
-      if (countBytes === 4) counts.writeUInt32BE(packed.length, row * countBytes)
-      else counts.writeUInt16BE(packed.length, row * countBytes)
-      rows.push(packed)
-    }
-    encoded = Buffer.concat([counts, ...rows])
-  } else if (compression === 2 || compression === 3) {
-    const predicted = Buffer.from(planar),
-      rowBytes = width * sampleBytes
-    if (compression === 3)
-      for (let row = 0; row < channels * height; row++)
-        for (let x = width - 1; x > 0; x--) {
-          const at = row * rowBytes + x * sampleBytes
-          if (depth === 8) predicted[at] = (predicted[at] - predicted[at - 1]) & 255
-          else predicted.writeUInt16BE((predicted.readUInt16BE(at) - predicted.readUInt16BE(at - 2)) & 65535, at)
-        }
-    encoded = zlib.deflateSync(predicted)
-  }
+  if (compression === 1) encoded = packBitsRows(planar, { channels, height, rowBytes: width * (depth / 8), version })
+  else if (compression === 2 || compression === 3)
+    encoded = deflatePlanes(planar, { compression, channels, height, width, depth })
   const compressionField = Buffer.alloc(2)
   compressionField.writeUInt16BE(compression)
-  const lengthBytes = version === 2 ? 8 : 4
-  let layerSection = Buffer.alloc(lengthBytes)
-  if (alphaDeclared) {
-    // A negative layer count, rather than simply the fifth channel, identifies merged
-    // transparency. Include one valid empty layer record (no channel data), with an empty
-    // mask/blend-range/name block and the global-mask length.
-    const info = Buffer.alloc(48)
-    info.writeInt16BE(-1)
-    info.write('8BIM', 20)
-    info.write('norm', 24)
-    info[28] = 255
-    info.writeUInt32BE(12, 32)
-    const body = Buffer.concat([Buffer.alloc(lengthBytes), info, Buffer.alloc(4)])
-    if (version === 2) body.writeBigUInt64BE(BigInt(info.length))
-    else body.writeUInt32BE(info.length)
-    const size = Buffer.alloc(lengthBytes)
-    if (version === 2) size.writeBigUInt64BE(BigInt(body.length))
-    else size.writeUInt32BE(body.length)
-    layerSection = Buffer.concat([size, body])
-  }
   fs.writeFileSync(
     file,
-    Buffer.concat([header, Buffer.alloc(4), resourceLength, resources, layerSection, compressionField, encoded]),
+    Buffer.concat([
+      header,
+      Buffer.alloc(4),
+      resources,
+      alphaLayerSection(version, alphaDeclared),
+      compressionField,
+      encoded,
+    ]),
   )
 }
 
