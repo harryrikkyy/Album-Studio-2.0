@@ -39,12 +39,18 @@ try {
   }
 }
 
+/** A whole number of levels, 0 included; 10 when the value isn't a number or is missing. */
+function thresholdOf(value) {
+  const n = parseInt(value, 10)
+  return Number.isFinite(n) ? n : 10
+}
+
 function parseArgs(argv) {
   const args = { _: [], out: null, threshold: 10 }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--out') args.out = argv[++i]
-    else if (a === '--threshold') args.threshold = parseInt(argv[++i], 10) || 10
+    else if (a === '--threshold') args.threshold = thresholdOf(argv[++i])
     else args._.push(a)
   }
   return args

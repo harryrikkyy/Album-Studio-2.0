@@ -295,9 +295,10 @@ test('--threshold counts pixels over it, and falls back to 10 when it is not a n
   assert.ok((await against(t, halves, {}, '--threshold', 'abc')).lines.includes('pixels Δ>10            : 100.00%'))
 })
 
-test('today --threshold 0 is taken as 10', async (t) => {
+test('--threshold 0 counts every pixel that differs at all, and a missing value still gives 10', async (t) => {
   const { lines } = await against(t, () => 129, {}, '--threshold', '0')
-  assert.ok(lines.includes('pixels Δ>10            : 0.00%'))
+  assert.ok(lines.includes('pixels Δ>0            : 100.00%'))
+  assert.ok((await against(t, () => 129, {}, '--threshold')).lines.includes('pixels Δ>10            : 0.00%'))
 })
 
 test('--out writes a grey heatmap of each pixel’s largest difference and a side-by-side, and says where', async (t) => {
