@@ -256,10 +256,16 @@ test('an enabled bevel is a hard effect: listed, flagged on its line and counted
   assert.ok(lines.includes(`  ⚠ ${'Layer effects — hard (bevel, gradient, glow)'.padEnd(46)}   1/1 (100%)`), run.stdout)
 })
 
-test("today a layer's switched-off effects are still counted", (t) => {
+test("a layer's switched-off effects are not counted, and its line shows no effect flags", (t) => {
+  const dir = folder(t),
+    json = path.join(dir, 'report.json')
   const effects = { disabled: true, dropShadow: [{ enabled: true }], outerGlow: { enabled: true } }
-  const result = counts(t, [{ name: 'fx', effects }])
-  assert.deepEqual([result.effectsTractable, result.effectsHard], [['fx:dropShadow'], ['fx:outerGlow']])
+  psd(path.join(dir, 'fx.psd'), [{ name: 'fx', effects }])
+  const run = audit(dir, '--json', json)
+  assert.equal(run.status, 0, run.stderr)
+  const [only] = JSON.parse(fs.readFileSync(json, 'utf8'))
+  assert.deepEqual([only.effectsTractable, only.effectsHard], [[], []])
+  assert.ok(run.stdout.split('\n').includes(`  ✓ ${'fx.psd'.padEnd(34)}   1L  0F  0T`), run.stdout)
 })
 
 test('a file that is not a PSD, and a truncated one, are failed entries', (t) => {

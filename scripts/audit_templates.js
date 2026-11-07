@@ -149,6 +149,7 @@ function countLayer(n, r) {
 }
 
 function countEffects(n, r) {
+  if (n.effects?.disabled) return // switched off as a whole: Photoshop draws none of them
   for (const key of Object.keys(n.effects || {})) {
     if (key === 'scale') continue // not an effect, just metadata
     if (!effectEnabled(n.effects[key])) continue
