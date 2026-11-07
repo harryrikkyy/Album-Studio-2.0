@@ -101,54 +101,65 @@ function auditFile(file) {
       skipCompositeImageData: true,
       skipThumbnail: true,
     })
-    const walk = (nodes) => {
-      for (const n of nodes || []) {
-        if (n.children) {
-          r.groups++
-          // A group's own blend still matters; 'pass through' is the default.
-          if (n.blendMode && n.blendMode !== 'pass through' && UNSUPPORTED_BLENDS.has(n.blendMode)) {
-            r.unsupportedBlends.push(`${n.name}:${n.blendMode}`)
-          }
-          walk(n.children)
-          continue
-        }
-        r.layers++
-        if (n.hidden) r.hiddenLayers++
-        if (n.clipping) r.clipped++
-        if (/toolkit[hv]frame/i.test(n.name || '')) r.frames++
-        if (n.blendMode && UNSUPPORTED_BLENDS.has(n.blendMode)) {
-          r.unsupportedBlends.push(`${n.name}:${n.blendMode}`)
-        }
-        if (n.text) {
-          r.textLayers++
-          const f = n.text.style && n.text.style.font && n.text.style.font.name
-          if (f) r.fonts.add(f)
-        }
-        // `adjustment` is the parsed adjustment-layer payload; its presence
-        // means the layer paints via maths we'd have to reimplement.
-        if (n.adjustment) {
-          r.adjustmentLayers.push(`${n.name}:${n.adjustment.type || 'unknown'}`)
-        }
-        if (n.placedLayer || n.smartObject) r.smartObjects++
-        for (const key of Object.keys(n.effects || {})) {
-          if (key === 'scale') continue // not an effect, just metadata
-          const list = n.effects[key]
-          // ag-psd reports disabled effects too; only enabled ones render.
-          const enabled = Array.isArray(list)
-            ? list.some((e) => e && e.enabled !== false)
-            : !!(list && list.enabled !== false)
-          if (!enabled) continue
-          if (EFFECTS_HARD.has(key)) r.effectsHard.push(`${n.name}:${key}`)
-          else if (EFFECTS_TRACTABLE.has(key)) r.effectsTractable.push(`${n.name}:${key}`)
-        }
-      }
-    }
-    walk(psd.children)
+    walkLayers(psd.children, r)
     r.fonts = [...r.fonts]
   } catch (e) {
     return { file, ok: false, error: e instanceof Error ? e.message : String(e), ...header }
   }
   return r
+}
+
+/** Counts every layer and group in a layer tree into the file's report `r`. */
+function walkLayers(nodes, r) {
+  for (const n of nodes || []) {
+    if (n.children) countGroup(n, r)
+    else countLayer(n, r)
+  }
+}
+
+/** A group counts on its own and walks its children; its own blend still matters ('pass through' is the default). */
+function countGroup(n, r) {
+  r.groups++
+  if (n.blendMode && n.blendMode !== 'pass through' && UNSUPPORTED_BLENDS.has(n.blendMode)) {
+    r.unsupportedBlends.push(`${n.name}:${n.blendMode}`)
+  }
+  walkLayers(n.children, r)
+}
+
+function countLayer(n, r) {
+  r.layers++
+  if (n.hidden) r.hiddenLayers++
+  if (n.clipping) r.clipped++
+  if (/toolkit[hv]frame/i.test(n.name || '')) r.frames++
+  if (n.blendMode && UNSUPPORTED_BLENDS.has(n.blendMode)) {
+    r.unsupportedBlends.push(`${n.name}:${n.blendMode}`)
+  }
+  if (n.text) {
+    r.textLayers++
+    const f = n.text.style && n.text.style.font && n.text.style.font.name
+    if (f) r.fonts.add(f)
+  }
+  // `adjustment` is the parsed adjustment-layer payload; its presence
+  // means the layer paints via maths we'd have to reimplement.
+  if (n.adjustment) {
+    r.adjustmentLayers.push(`${n.name}:${n.adjustment.type || 'unknown'}`)
+  }
+  if (n.placedLayer || n.smartObject) r.smartObjects++
+  countEffects(n, r)
+}
+
+function countEffects(n, r) {
+  for (const key of Object.keys(n.effects || {})) {
+    if (key === 'scale') continue // not an effect, just metadata
+    if (!effectEnabled(n.effects[key])) continue
+    if (EFFECTS_HARD.has(key)) r.effectsHard.push(`${n.name}:${key}`)
+    else if (EFFECTS_TRACTABLE.has(key)) r.effectsTractable.push(`${n.name}:${key}`)
+  }
+}
+
+/** ag-psd reports disabled effects too; only enabled ones render. A list counts when any entry is on. */
+function effectEnabled(list) {
+  return Array.isArray(list) ? list.some((e) => e && e.enabled !== false) : !!(list && list.enabled !== false)
 }
 
 function findPsds(root) {
@@ -175,11 +186,84 @@ function findPsds(root) {
   return out
 }
 
+/** `<folders|files…> [--json out.json]`: what to audit, and where the JSON report goes. */
+function auditArgs(argv) {
+  const jsonAt = argv.indexOf('--json')
+  const jsonOut = jsonAt >= 0 ? argv[jsonAt + 1] : null
+  const roots = jsonAt >= 0 ? argv.slice(0, jsonAt) : argv
+  return { roots, jsonOut }
+}
+
+/** What a readable file uses that may not render as Photoshop would, in report order. */
+function fileFlags(r) {
+  const flags = []
+  if (r.mode !== 'RGB') flags.push(r.mode)
+  if (r.depth !== 8) flags.push(r.depth + '-bit')
+  if (r.effectsHard.length) flags.push(`${r.effectsHard.length} hard-effect`)
+  if (r.effectsTractable.length) flags.push(`${r.effectsTractable.length} effect`)
+  if (r.adjustmentLayers.length) flags.push(`${r.adjustmentLayers.length} adj-layer`)
+  if (r.unsupportedBlends.length) flags.push(`${r.unsupportedBlends.length} blend`)
+  if (r.smartObjects) flags.push(`${r.smartObjects} smart-obj`)
+  return flags
+}
+
+function printFileLine(r, file) {
+  const name = path.basename(file)
+  if (!r.ok) {
+    console.log(`  ✗ ${name}  — ${r.error}`)
+    return
+  }
+  const flags = fileFlags(r)
+  console.log(
+    `  ${flags.length ? '!' : '✓'} ${name.padEnd(34)} ${String(r.layers).padStart(3)}L ` +
+      `${String(r.frames).padStart(2)}F ${String(r.textLayers).padStart(2)}T` +
+      (flags.length ? '   ⚠ ' + flags.join(', ') : ''),
+  )
+}
+
+/** ` (25%)` of the readable files, or nothing when no file could be read. */
+const share = (n, ok) => (ok.length ? ` (${Math.round((n / ok.length) * 100)}%)` : '')
+
+function printBlockers(ok) {
+  const any = (k) => ok.filter((r) => r[k] && r[k].length).length
+  console.log(`\n${'═'.repeat(64)}\nBLOCKERS TO RUNNING WITHOUT PHOTOSHOP\n`)
+  const rows = [
+    ['Layer effects — hard (bevel, gradient, glow)', any('effectsHard')],
+    ['Layer effects — tractable (shadow, stroke)', any('effectsTractable')],
+    ['Adjustment layers (curves, levels, hue/sat)', any('adjustmentLayers')],
+    ['Blend modes libvips lacks', any('unsupportedBlends')],
+    ['Smart objects', ok.filter((r) => r.smartObjects).length],
+    ['Not RGB (CMYK/Lab — colour management)', ok.filter((r) => r.mode !== 'RGB').length],
+    ['Not 8-bit', ok.filter((r) => r.depth !== 8).length],
+  ]
+  for (const [label, n] of rows) {
+    console.log(`  ${n ? '⚠' : '·'} ${label.padEnd(46)} ${String(n).padStart(3)}/${ok.length}${n ? share(n, ok) : ''}`)
+  }
+}
+
+/** A template that needs nothing beyond what already works. */
+function isClean(r) {
+  return (
+    !r.effectsHard.length &&
+    !r.effectsTractable.length &&
+    !r.adjustmentLayers.length &&
+    !r.unsupportedBlends.length &&
+    !r.smartObjects &&
+    r.mode === 'RGB' &&
+    r.depth === 8
+  )
+}
+
+function printFonts(ok) {
+  const fonts = [...new Set(ok.flatMap((r) => r.fonts || []))].sort()
+  if (fonts.length) {
+    console.log(`\n  ${fonts.length} fonts referenced — each must be installed for text to render correctly:`)
+    console.log('    ' + fonts.join(', '))
+  }
+}
+
 function main() {
-  const args = process.argv.slice(2)
-  const jsonAt = args.indexOf('--json')
-  const jsonOut = jsonAt >= 0 ? args[jsonAt + 1] : null
-  const roots = jsonAt >= 0 ? args.slice(0, jsonAt) : args
+  const { roots, jsonOut } = auditArgs(process.argv.slice(2))
   if (!roots.length) {
     console.error('usage: node scripts/audit_templates.js <folder|file> [...] [--json out.json]')
     process.exit(1)
@@ -196,61 +280,16 @@ function main() {
   for (const f of files) {
     const r = auditFile(f)
     results.push(r)
-    const name = path.basename(f)
-    if (!r.ok) {
-      console.log(`  ✗ ${name}  — ${r.error}`)
-      continue
-    }
-    const flags = []
-    if (r.mode !== 'RGB') flags.push(r.mode)
-    if (r.depth !== 8) flags.push(r.depth + '-bit')
-    if (r.effectsHard.length) flags.push(`${r.effectsHard.length} hard-effect`)
-    if (r.effectsTractable.length) flags.push(`${r.effectsTractable.length} effect`)
-    if (r.adjustmentLayers.length) flags.push(`${r.adjustmentLayers.length} adj-layer`)
-    if (r.unsupportedBlends.length) flags.push(`${r.unsupportedBlends.length} blend`)
-    if (r.smartObjects) flags.push(`${r.smartObjects} smart-obj`)
-    console.log(
-      `  ${flags.length ? '!' : '✓'} ${name.padEnd(34)} ${String(r.layers).padStart(3)}L ` +
-        `${String(r.frames).padStart(2)}F ${String(r.textLayers).padStart(2)}T` +
-        (flags.length ? '   ⚠ ' + flags.join(', ') : ''),
-    )
+    printFileLine(r, f)
   }
 
   const ok = results.filter((r) => r.ok)
-  const any = (k) => ok.filter((r) => r[k] && r[k].length).length
-  const pct = (n) => (ok.length ? ` (${Math.round((n / ok.length) * 100)}%)` : '')
-
-  console.log(`\n${'═'.repeat(64)}\nBLOCKERS TO RUNNING WITHOUT PHOTOSHOP\n`)
-  const rows = [
-    ['Layer effects — hard (bevel, gradient, glow)', any('effectsHard')],
-    ['Layer effects — tractable (shadow, stroke)', any('effectsTractable')],
-    ['Adjustment layers (curves, levels, hue/sat)', any('adjustmentLayers')],
-    ['Blend modes libvips lacks', any('unsupportedBlends')],
-    ['Smart objects', ok.filter((r) => r.smartObjects).length],
-    ['Not RGB (CMYK/Lab — colour management)', ok.filter((r) => r.mode !== 'RGB').length],
-    ['Not 8-bit', ok.filter((r) => r.depth !== 8).length],
-  ]
-  for (const [label, n] of rows) {
-    console.log(`  ${n ? '⚠' : '·'} ${label.padEnd(46)} ${String(n).padStart(3)}/${ok.length}${n ? pct(n) : ''}`)
-  }
-
-  const clean = ok.filter(
-    (r) =>
-      !r.effectsHard.length &&
-      !r.effectsTractable.length &&
-      !r.adjustmentLayers.length &&
-      !r.unsupportedBlends.length &&
-      !r.smartObjects &&
-      r.mode === 'RGB' &&
-      r.depth === 8,
+  printBlockers(ok)
+  const clean = ok.filter(isClean)
+  console.log(
+    `\n  ${clean.length}/${ok.length}${share(clean.length, ok)} templates need NOTHING beyond what already works.`,
   )
-  console.log(`\n  ${clean.length}/${ok.length}${pct(clean.length)} templates need NOTHING beyond what already works.`)
-
-  const fonts = [...new Set(ok.flatMap((r) => r.fonts || []))].sort()
-  if (fonts.length) {
-    console.log(`\n  ${fonts.length} fonts referenced — each must be installed for text to render correctly:`)
-    console.log('    ' + fonts.join(', '))
-  }
+  printFonts(ok)
 
   if (jsonOut) {
     fs.writeFileSync(jsonOut, JSON.stringify(results, null, 2))
