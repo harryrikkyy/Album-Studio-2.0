@@ -149,10 +149,50 @@ test('identical images: the whole report, word for word, exit 0', async (t) => {
   })
 })
 
+test('identical images that vary across and down match: each is read the right way round', async (t) => {
+  const dir = folder(t),
+    pattern = (x, y) => [x * 8, y * 32, 255 - x * 8],
+    a = await image(path.join(dir, 'a.png'), 32, 8, pattern),
+    b = await image(path.join(dir, 'b.png'), 32, 8, pattern)
+  const run = colormatch(a, b)
+  assert.equal(run.status, 0)
+  assert.deepEqual(run.stdout.split('\n').slice(8, 17), [
+    ...report({ mae: '0.00', signed: '0.00', max: 0, blur: '0.00' }),
+    STRONG,
+  ])
+})
+
+test('each channel is measured on its own, and reported red, green, blue', async (t) => {
+  // Red differs most and blue least, so a pixel's largest difference is not simply its last channel's.
+  const dir = folder(t),
+    ref = await image(path.join(dir, 'ref.png'), 32, 8, () => [100, 150, 200]),
+    cand = await image(path.join(dir, 'cand.png'), 32, 8, () => [88, 156, 202])
+  const run = colormatch(ref, cand)
+  assert.equal(run.status, 1)
+  assert.deepEqual(run.stdout.split('\n').slice(8, 18), [
+    'mean ABS error  R/G/B : 12.00 / 6.00 / 2.00  (0–255)',
+    'mean SIGNED err R/G/B : -12.00 / 6.00 / 2.00  (cand − ref; systematic shift = profile/gamma)',
+    'RMSE            R/G/B : 12.00 / 6.00 / 2.00',
+    'overall MAE           : 6.67',
+    'max channel delta     : 12',
+    'pixels Δ>10            : 100.00%',
+    'MAE after blur (both) : 6.67  (≪ MAE ⇒ residual is edges/resolution, not structure)',
+    RULE,
+    shifted('12.0'),
+    DIVERGENT,
+  ])
+})
+
 test('a shift of 2 is a strong match', async (t) => {
   const { status, measured } = await against(t, () => 130)
   assert.equal(status, 0)
   assert.deepEqual(measured, [...report({ mae: '2.00', signed: '2.00', max: 2, blur: '2.00' }), STRONG])
+})
+
+test('a ±3 checkerboard is a strong match: its mean is under 4', async (t) => {
+  const { status, measured } = await against(t, (x, y) => ((x + y) % 2 ? 131 : 125))
+  assert.equal(status, 0)
+  assert.deepEqual(measured, [...report({ mae: '3.00', signed: '0.00', max: 3, blur: '0.02' }), STRONG])
 })
 
 test('a ±6 checkerboard, which a blur collapses, is a match', async (t) => {
@@ -176,6 +216,12 @@ test('halves at +8 and −8, which survive a blur, are close, exit 1', async (t)
   assert.deepEqual(measured, [...report({ mae: '8.00', signed: '0.00', max: 8, blur: '7.63' }), CLOSE])
 })
 
+test('halves at ±7, which a blur leaves just over 6, are close, exit 1', async (t) => {
+  const { status, measured } = await against(t, (x) => (x < 16 ? 135 : 121))
+  assert.equal(status, 1)
+  assert.deepEqual(measured, [...report({ mae: '7.00', signed: '0.00', max: 7, blur: '6.63' }), CLOSE])
+})
+
 test('a blurred difference of exactly 6 is not yet structural: a match', async (t) => {
   // Found by search: 11 columns at +9 and 21 at −5 blur to a difference of exactly 6 per channel.
   const { status, measured } = await against(t, (x) => (x < 11 ? 137 : 123))
@@ -183,6 +229,15 @@ test('a blurred difference of exactly 6 is not yet structural: a match', async (
   assert.deepEqual(measured, [
     ...report({ mae: '6.38', signed: '-0.19', rmse: '6.65', max: 9, blur: '6.00' }),
     'verdict: 🟢 MATCH — colour + layout align; residual (MAE 6.4, blur 6.0) is resolution/edge detail, harmless for a preview.',
+  ])
+})
+
+test('halves at ±11 are still close: the mean is under 12', async (t) => {
+  const { status, measured } = await against(t, (x) => (x < 16 ? 139 : 117))
+  assert.equal(status, 1)
+  assert.deepEqual(measured, [
+    ...report({ mae: '11.00', signed: '0.00', max: 11, over: '100.00', blur: '10.44' }),
+    CLOSE,
   ])
 })
 
