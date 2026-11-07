@@ -6,8 +6,10 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const { spawnSync } = require('node:child_process')
 const { pathToFileURL } = require('node:url')
-const checker = import(pathToFileURL(path.resolve(__dirname, '../native/scripts/check-architecture.mjs')).href)
+const CHECK = path.resolve(__dirname, '../native/scripts/check-architecture.mjs')
+const checker = import(pathToFileURL(CHECK).href)
 
 const MANIFEST = {
   methods: {
@@ -553,6 +555,29 @@ test('collector: not run when told not to, or when a closure is given', async (t
   })
   assert.deepEqual([given.violations, given.runtime.comparedWithCollector], [[], true])
   assert.equal(fs.existsSync(path.join(root, 'ran.txt')), false)
+})
+
+test('collector: run unless told otherwise, as the command line runs the check', async (t) => {
+  // The gate runs the command line, which gives only a policy: the collector must run by default.
+  const closure = { files: PACKAGED.filter((file) => !file.endsWith('methods.js')), packages: [] }
+  const omitted = [v('RUNTIME_NOT_PACKAGED', { file: 'native/backend/methods.js' })]
+  let root, policy
+  const result = await repo(
+    t,
+    { [COLLECTOR]: `process.stdout.write(${JSON.stringify(JSON.stringify(closure))})\n` },
+    (f) => {
+      ;({ root, policy } = f)
+      delete f.options.packagedClosure
+      delete f.options.verifyCollector
+    },
+  )
+  assert.deepEqual([result.violations, result.runtime.comparedWithCollector], [omitted, true])
+  const policyFile = path.join(root, '..', 'policy.json')
+  fs.writeFileSync(policyFile, JSON.stringify(policy))
+  const run = spawnSync(process.execPath, [CHECK, '--root', root, '--policy', policyFile], { encoding: 'utf8' })
+  const printed = JSON.parse(run.stdout)
+  assert.deepEqual([run.status, run.stderr], [1, ''])
+  assert.deepEqual([printed.violations, printed.runtime.comparedWithCollector], [omitted, true])
 })
 
 test('packaging: every runtime file must be packaged, and nothing outside the runtime layers', async (t) => {
