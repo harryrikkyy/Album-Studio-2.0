@@ -243,9 +243,17 @@ test('disabled effects are not listed, and one enabled entry among disabled ones
   assert.deepEqual([result.effectsTractable, result.effectsHard], [['fx:dropShadow'], ['fx:satin']])
 })
 
-test('today an enabled bevel is counted nowhere: ag-psd calls it bevel, the audit looks for bevelEmboss', (t) => {
-  const result = counts(t, [{ name: 'fx', effects: { bevel: { enabled: true } } }])
-  assert.deepEqual([result.effectsTractable, result.effectsHard], [[], []])
+test('an enabled bevel is a hard effect: listed, flagged on its line and counted in the blockers', (t) => {
+  const dir = folder(t),
+    json = path.join(dir, 'report.json')
+  psd(path.join(dir, 'fx.psd'), [{ name: 'fx', effects: { bevel: { enabled: true } } }])
+  const run = audit(dir, '--json', json)
+  assert.equal(run.status, 0, run.stderr)
+  const [only] = JSON.parse(fs.readFileSync(json, 'utf8'))
+  assert.deepEqual([only.effectsTractable, only.effectsHard], [[], ['fx:bevel']])
+  const lines = run.stdout.split('\n')
+  assert.ok(lines.includes(`  ! ${'fx.psd'.padEnd(34)}   1L  0F  0T   ⚠ 1 hard-effect`), run.stdout)
+  assert.ok(lines.includes(`  ⚠ ${'Layer effects — hard (bevel, gradient, glow)'.padEnd(46)}   1/1 (100%)`), run.stdout)
 })
 
 test("today a layer's switched-off effects are still counted", (t) => {

@@ -30,7 +30,7 @@ const UNSUPPORTED_BLENDS = new Set(['hue', 'saturation', 'color', 'luminosity'])
 // Layer effects ag-psd reports as data but nothing renders yet. Split by how
 // hard each is to reproduce, because "uses effects" is too blunt to plan with.
 const EFFECTS_TRACTABLE = new Set(['dropShadow', 'innerShadow', 'stroke', 'solidFill'])
-const EFFECTS_HARD = new Set(['bevelEmboss', 'gradientOverlay', 'patternOverlay', 'satin', 'outerGlow', 'innerGlow'])
+const EFFECTS_HARD = new Set(['bevel', 'gradientOverlay', 'patternOverlay', 'satin', 'outerGlow', 'innerGlow'])
 
 let _agpsd = null
 function getAgPsd() {
