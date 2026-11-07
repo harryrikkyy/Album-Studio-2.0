@@ -200,9 +200,11 @@ Phase 4b-5 split the 10 functions above complexity 20 in the tool scripts and on
 with no behaviour change. The architecture check's main function fell from 135 to 6, and nothing
 outside the interface is above 20 now: the 14 left are all in `native/ui`, for phase 5. As before,
 each function was pinned first from exact branch marks on a copy of the old code: the tests reached 460
-of the 801 branch outcomes before and 787 now. The 14 left can't be reached. Thirteen are in the
-template audit, because ag-psd, which reads the templates, always gives a layer a blend mode, a text
-layer a style and a font, and an adjustment a type; one is in the architecture check, an import whose
+of the 801 branch outcomes before and 787 now. The 14 left can't be reached. Ten are in the template
+audit's walk through the layers, because ag-psd, which reads the templates, always gives a layer a blend
+mode, a text layer a style and a font, and an adjustment a type, never sets the `smartObject` flag the
+audit looks for, and never lists an effect without a value; three are in the audit's main function,
+where every entry the script makes holds every list; one is in the architecture check, an import whose
 bindings are neither names nor a namespace. The template audit and the colour match report had no tests
 before. Shared tests rose from 243 to 401 and backend tests by 18; shared coverage rose from 95.5% to
 96.8% of lines and from 89.1% to 93.7% of branches, and backend coverage is 97.0% and 93.2%.
@@ -210,7 +212,8 @@ before. Shared tests rose from 243 to 401 and backend tests by 18; shared covera
 Both kinds of mutant ran on every pin file. On the old functions, 489 of 495 mutants that change an
 operator or a value were caught, and 460 of 666 that drop an `await`, swap neighbouring statements,
 delete one or reorder a condition's operands, counting the rows written for them. A mutant that timed
-out counts only where it was confirmed to hang, still running at 60 seconds. Each of the others has a
+out counts only where it was confirmed to hang, still running at 20 seconds for the raw PSD fixture and
+60 for the architecture check, where the unchanged code takes under 3. Each of the others has a
 stated reason in the evidence, mostly operands with no side effects, statements that don't touch each
 other, or the unreachable outcomes above. Each split was then compared with the original, with 0
 differences: 300 template libraries, 500 image pairs, 124,416 raw PSD files, the real schema and 20,000
@@ -219,15 +222,33 @@ and 2,000 miniature ones through the architecture check, which now takes 84% of 
 against 736). Of 640 sampled mutants of the new code, 547 were caught by the comparison aimed at them
 and 15 by the pins; 78 are equivalent. Two comparisons were widened where a mutant the pins caught had
 got past them: values that aren't calls, for the protocol-name reader, and an empty or false bundle
-reference, for the engine pin.
+reference, for the engine pin. Mutants the pins caught also got past four comparisons that were left as
+they were: 8 past the colour match one, 3 past the architecture one, and one each past the template
+audit and schema inspection ones.
 
-Pinning found three real bugs, each fixed after the unchanged split with a test that failed first. The
-template audit looked for an effect called `bevelEmboss`, but ag-psd calls it `bevel`, so a bevel was
-counted nowhere (`53cc556`); and it counted the effects of a layer whose effects are switched off,
-which Photoshop doesn't draw (`04336dc`). `colormatch` read `--threshold 0` as 10 (`727f9f2`). Testing
-stays at 8, because its target needs the component, accessibility and rule tests of phase 5.
+Three real bugs, found while planning, were each fixed after the unchanged split with a test that
+failed first. The template audit looked for an effect called `bevelEmboss`, but ag-psd calls it
+`bevel`, so a bevel was counted nowhere (`53cc556`); and it counted the effects of a layer whose effects
+are switched off, which Photoshop doesn't draw (`04336dc`). `colormatch` read `--threshold 0` as 10
+(`727f9f2`). Testing stays at 8, because its target needs the component, accessibility and rule tests
+of phase 5.
 Readability stays at 7: no function outside the interface is above 20 now, but the 14 interface
 functions wait for phase 5, and the long lines and the strict typecheck for 4c and 4d.
+
+The final review found the splits faithful and the three fixes right. Its own 2,660 mutants of the new
+helpers, of six kinds with dropped `await`s, swaps and deletions among them, left 232 that passed the pin
+files, and 12 more hung, each a real infinite loop; the survivors that aren't equivalent need input that
+can't occur, or are the gaps below. Its own comparisons found 0 differences: 74,000 raw PSD option sets
+byte for byte, 45,000 random schemas through both generators, 1,600 colour image pairs, and the real
+repository and both versions through the architecture check. It found two gaps in the tests and no fault
+in the code. The gate runs the architecture check from the command line, which relies on the packaging
+collector being on by default, but every row turned it on or off itself, so a default switched off would
+have let an unpackaged runtime file through with every test passing (`23a7d43`). And every colour match
+row compared grey images, so a slip that mixed up the channels, or read the reference with its width and
+height swapped, would have told someone that identical images diverge. Colour rows, a reference that
+varies across and down, and rows on the other side of each verdict limit (which the review graded
+minor) now catch ten such slips, nine of which passed the old rows (`206ada5`). Shared tests rose from
+401 to 407. The other minor gaps are in the open items.
 
 ## Phases
 
@@ -310,6 +331,15 @@ functions wait for phase 5, and the long lines and the strict typecheck for 4c a
   mode; counting it needs a decision about layers that can't be read. The 14 outcomes no input
   reaches are left as written. A policy given to the architecture check replaces the default whole
   and must name `forbiddenPackages`; without it the check throws on the first package import.
+  The final review added: the template audit counts the effects, blends and adjustments of hidden
+  layers and of layers inside hidden groups, and never counts effects on a group, both waiting for a
+  decision on what hidden template content means; a comment in `colormatch`'s `writeArtifacts` says
+  the side-by-side is at the reference's size, but it is at the comparison size; the phase added 22
+  lines over 120 characters, for 4c. A few things are still unpinned: the 'Auditing 2 templates'
+  line, the raw PSD fixture's fifth-channel premultiplication (one pixel only), that the schema
+  inspector reads a node's children lazily, the architecture rows that would still pass if the
+  contract check crashed, and some malformed pins, manifests and hand-written policies, each of
+  which fails closed or changes only a message.
 - Deliver (from 4b-4's export fixes and review): sheets stay in the folder they were rendered in,
   so a new output folder means a re-render, which the panel warns about; the warning counts only
   current and changed sheets, so rendered spreads that are now blocked (a template drive unplugged,

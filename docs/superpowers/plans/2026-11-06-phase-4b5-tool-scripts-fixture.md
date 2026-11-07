@@ -65,6 +65,16 @@ Each ruling has its cost if wrong.
 5. **These outcomes can't be reached, and are the only ones a function may leave unhit:**
    - `walk:132` (`n.smartObject` true): ag-psd 31.0.2 reads a smart object into `placedLayer` and never sets `smartObject` (no file in `node_modules/ag-psd/dist` names it).
 
+   Added while pinning, each with its reason in the ledger (line numbers in 423e99c):
+
+   - `walk:109` and `walk:119` (`n.blendMode` false): ag-psd sets a blend mode on every layer and group ('normal', 'pass through').
+   - `walk:124` (`n.text.style` false, and `.font` false) and `walk:125` (`if (f)` false): ag-psd gives every text layer a style and a font, AdobeInvisFont when none was written.
+   - `walk:130` (`n.adjustment.type` false, and its 'unknown'): every adjustment ag-psd parses has a type.
+   - `walk:138` (`e` false): an effect list never holds an empty entry.
+   - `walk:139` (`list` false): ag-psd sets an effect's key only with a value, and `disabled` only when true.
+   - `main:220` (`r[k]` false) and `main:249` (`r.fonts` false, and its `[]`): every readable file's entry has every list, made by the script itself.
+   - `usesValidator:265` (`ts.isNamespaceImport(named)` false): an import's named bindings are always named imports or a namespace.
+
    Another outcome joins this list only with a stated reason in the ledger. Cost if wrong: a dead branch goes unpinned, which can't change behaviour.
 
 6. **Three real bugs were found while planning, and are fixed in their own tasks after the unchanged split:**
