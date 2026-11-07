@@ -14,6 +14,25 @@ const formatted = async (text) => {
   const options = await prettier.resolveConfig(path.join(DEFAULT_ROOT, 'native/contracts/types.ts'))
   return prettier.format(text, { ...options, parser: 'typescript' })
 }
+/** The TypeScript for a null, boolean, number or string schema; undefined for any other. */
+function scalarType(value) {
+  if (value.type === 'null') return 'null'
+  if (value.type === 'boolean') return 'boolean'
+  if (value.type === 'number' || value.type === 'integer') return 'number'
+  if (value.type === 'string') return 'string'
+  return undefined
+}
+/** An object schema's fields by name, `?` where not required, then its index signature; `type` gives each field's type. */
+function objectType(value, type) {
+  const properties = Object.entries(value.properties || {}).sort(([a], [b]) => a.localeCompare(b)),
+    required = new Set(value.required || [])
+  const fields = properties.map(([key, item]) => `${quote(key)}${required.has(key) ? '' : '?'}: ${type(item)};`)
+  if (value.additionalProperties && typeof value.additionalProperties === 'object')
+    fields.push(`[key: string]: ${type(value.additionalProperties)} | undefined;`)
+  else if (value.additionalProperties === true)
+    throw Error('Unchecked object extensions cannot generate canonical types.')
+  return fields.length ? `{ ${fields.join(' ')} }` : 'Record<string, never>'
+}
 export function generateContractTypes(root = DEFAULT_ROOT) {
   const folder = path.join(root, 'native/contracts'),
     schemaBytes = fs.readFileSync(path.join(folder, 'album-studio.schema.json')),
@@ -34,21 +53,10 @@ export function generateContractTypes(root = DEFAULT_ROOT) {
     if (Object.hasOwn(value, 'const')) return quote(value.const)
     if (value.enum) return value.enum.map(quote).join(' | ') || 'never'
     if (value.anyOf || value.oneOf) return (value.anyOf || value.oneOf).map((item) => `(${type(item)})`).join(' | ')
-    if (value.type === 'null') return 'null'
-    if (value.type === 'boolean') return 'boolean'
-    if (value.type === 'number' || value.type === 'integer') return 'number'
-    if (value.type === 'string') return 'string'
+    const scalar = scalarType(value)
+    if (scalar) return scalar
     if (value.type === 'array') return `Array<${type(value.items)}>`
-    if (value.type === 'object') {
-      const properties = Object.entries(value.properties || {}).sort(([a], [b]) => a.localeCompare(b)),
-        required = new Set(value.required || [])
-      const fields = properties.map(([key, item]) => `${quote(key)}${required.has(key) ? '' : '?'}: ${type(item)};`)
-      if (value.additionalProperties && typeof value.additionalProperties === 'object')
-        fields.push(`[key: string]: ${type(value.additionalProperties)} | undefined;`)
-      else if (value.additionalProperties === true)
-        throw Error('Unchecked object extensions cannot generate canonical types.')
-      return fields.length ? `{ ${fields.join(' ')} }` : 'Record<string, never>'
-    }
+    if (value.type === 'object') return objectType(value, type)
     throw Error(`Unsupported canonical schema shape: ${JSON.stringify(value)}`)
   }
   const definitions = Object.entries(schema.$defs).sort(([a], [b]) => a.localeCompare(b))

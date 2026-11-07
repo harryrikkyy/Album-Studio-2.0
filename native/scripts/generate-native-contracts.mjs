@@ -11,62 +11,83 @@ const variant = (name) =>
     .split(/[._-]/)
     .map((part) => part[0].toUpperCase() + part.slice(1))
     .join('')
+const NATIVE_KEYWORDS = new Set([
+  '$ref',
+  'type',
+  'const',
+  'enum',
+  'anyOf',
+  'oneOf',
+  'minimum',
+  'maximum',
+  'minLength',
+  'maxLength',
+  'pattern',
+  'minItems',
+  'maxItems',
+  'uniqueItems',
+  'items',
+  'properties',
+  'required',
+  'additionalProperties',
+  'maxProperties',
+  'propertyNames',
+  'description',
+  'title',
+])
+const primitive = (value) => value === null || ['string', 'boolean', 'number'].includes(typeof value)
+
+function checkNativeKeywords(node) {
+  if (!node || typeof node !== 'object' || Array.isArray(node))
+    throw Error('A native schema node must be an object or boolean.')
+  for (const key of Object.keys(node))
+    if (!NATIVE_KEYWORDS.has(key)) throw Error(`Unsupported native schema keyword: ${key}`)
+}
+function checkNativeType(node) {
+  if (
+    node.type !== undefined &&
+    !['integer', 'number', 'string', 'boolean', 'null', 'array', 'object'].includes(node.type)
+  )
+    throw Error('Unsupported native schema type.')
+}
+function checkDiscriminators(node) {
+  if ((Object.hasOwn(node, 'const') && !primitive(node.const)) || (node.enum && !node.enum.every(primitive)))
+    throw Error('Canonical discriminators must be primitive values in JS and Rust.')
+}
+function checkNativeReference(node, document) {
+  if (node.$ref && (!/^#\/\$defs\/[^/]+$/.test(node.$ref) || !Object.hasOwn(document.$defs, node.$ref.slice(8))))
+    throw Error(`Unresolved native schema reference: ${node.$ref}`)
+}
+function checkUniqueItems(node) {
+  if (
+    node.uniqueItems &&
+    !['integer', 'number', 'string', 'boolean', 'null'].includes(node.items?.type) &&
+    !node.items?.enum?.every((value) => value === null || ['number', 'string', 'boolean'].includes(typeof value))
+  )
+    throw Error('Native uniqueItems supports primitive item policies only.')
+}
+/** A node's own nodes, in the order they are checked, one at a time, so a fault deeper in comes out before a later one. */
+function* nativeChildren(node) {
+  for (const key of ['items', 'additionalProperties', 'propertyNames']) if (node[key] !== undefined) yield node[key]
+  yield* Object.values(node.properties || {})
+  for (const item of node.anyOf || node.oneOf || []) yield item
+}
+/** Throws at the first schema node the native copy can't carry, depth first. */
+function inspectNative(node, document) {
+  if (typeof node === 'boolean') return
+  checkNativeKeywords(node)
+  checkNativeType(node)
+  checkDiscriminators(node)
+  checkNativeReference(node, document)
+  checkUniqueItems(node)
+  for (const child of nativeChildren(node)) inspectNative(child, document)
+}
 export function nativeContracts(root = ROOT) {
   const folder = path.join(root, 'native/contracts')
   const schema = fs.readFileSync(path.join(folder, 'album-studio.schema.json'))
   const manifest = fs.readFileSync(path.join(folder, 'contract-manifest.json'))
   const document = JSON.parse(schema)
-  const allowed = new Set([
-    '$ref',
-    'type',
-    'const',
-    'enum',
-    'anyOf',
-    'oneOf',
-    'minimum',
-    'maximum',
-    'minLength',
-    'maxLength',
-    'pattern',
-    'minItems',
-    'maxItems',
-    'uniqueItems',
-    'items',
-    'properties',
-    'required',
-    'additionalProperties',
-    'maxProperties',
-    'propertyNames',
-    'description',
-    'title',
-  ])
-  const inspect = (node) => {
-    if (typeof node === 'boolean') return
-    if (!node || typeof node !== 'object' || Array.isArray(node))
-      throw Error('A native schema node must be an object or boolean.')
-    for (const key of Object.keys(node)) if (!allowed.has(key)) throw Error(`Unsupported native schema keyword: ${key}`)
-    if (
-      node.type !== undefined &&
-      !['integer', 'number', 'string', 'boolean', 'null', 'array', 'object'].includes(node.type)
-    )
-      throw Error('Unsupported native schema type.')
-    const primitive = (value) => value === null || ['string', 'boolean', 'number'].includes(typeof value)
-    if ((Object.hasOwn(node, 'const') && !primitive(node.const)) || (node.enum && !node.enum.every(primitive)))
-      throw Error('Canonical discriminators must be primitive values in JS and Rust.')
-    if (node.$ref && (!/^#\/\$defs\/[^/]+$/.test(node.$ref) || !Object.hasOwn(document.$defs, node.$ref.slice(8))))
-      throw Error(`Unresolved native schema reference: ${node.$ref}`)
-    if (
-      node.uniqueItems &&
-      !['integer', 'number', 'string', 'boolean', 'null'].includes(node.items?.type) &&
-      !node.items?.enum?.every((value) => value === null || ['number', 'string', 'boolean'].includes(typeof value))
-    )
-      throw Error('Native uniqueItems supports primitive item policies only.')
-    for (const key of ['items', 'additionalProperties', 'propertyNames'])
-      if (node[key] !== undefined) inspect(node[key])
-    for (const item of Object.values(node.properties || {})) inspect(item)
-    for (const item of node.anyOf || node.oneOf || []) inspect(item)
-  }
-  for (const node of Object.values(document.$defs)) inspect(node)
+  for (const node of Object.values(document.$defs)) inspectNative(node, document)
   const methods = Object.entries(JSON.parse(manifest).methods).sort(([a], [b]) => a.localeCompare(b))
   for (const [name, method] of methods) {
     if (
