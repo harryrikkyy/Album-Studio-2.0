@@ -17,7 +17,8 @@ const stat = (file) =>
 function uncertain(file) {
   /** @type {RecoverableError} */
   const error = new Error(
-    `The output namespace ${file} changed or has unexpected ownership evidence. All existing files were preserved; review it before retrying.`,
+    `The output namespace ${file} changed or has unexpected ownership evidence. All existing files were preserved; ` +
+      'review it before retrying.',
   )
   error.code = 'OUTPUT_LOCK_UNCERTAIN'
   return error

@@ -18,7 +18,8 @@ const stat = (file) =>
 function uncertain(file, detail = 'changed, is a symlink, or is not the expected regular file/directory') {
   /** @type {RecoverableError & { path?: string }} */
   const error = new Error(
-    `The managed output/proof path ${file} ${detail}. All existing bytes and recovery histories were preserved. Inspect this path before retrying.`,
+    `The managed output/proof path ${file} ${detail}. All existing bytes and recovery histories were preserved. ` +
+      'Inspect this path before retrying.',
   )
   error.code = 'OUTPUT_PATH_UNCERTAIN'
   error.path = file

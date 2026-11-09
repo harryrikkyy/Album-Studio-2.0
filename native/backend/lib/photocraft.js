@@ -106,7 +106,8 @@ class PhotoCraftSession {
       const timer = setTimeout(() => {
         this._failAll(
           new Error(
-            `PhotoCraft request “${method}” timed out after ${this.requestTimeoutMs} ms. Retry the job with a new engine session.`,
+            `PhotoCraft request “${method}” timed out after ${this.requestTimeoutMs} ms. Retry the job with ` +
+              'a new engine session.',
           ),
         )
         // Continuing after a timed-out stateful command could apply later commands to the wrong document.
@@ -184,7 +185,8 @@ class PhotoCraftSession {
     }
     if (!(await this._waitForExit(this.forceKillTimeoutMs))) {
       throw new Error(
-        `PhotoCraft process ${this.proc.pid || '(unknown)'} did not stop after SIGKILL. Close it before retrying the job.`,
+        `PhotoCraft process ${this.proc.pid || '(unknown)'} did not stop after SIGKILL. Close it ` +
+          'before retrying the job.',
       )
     }
   }

@@ -64,7 +64,13 @@ function settingsOf(p) {
 /**
  * The sheet's flattened pixels: the composite stored in the PSD, or, when it has none, the
  * engine's own export of it.
- * @returns {Promise<{ input: Buffer | string, raw?: { width: number, height: number, channels: 4 }, width: number, height: number, cleanup?: () => Promise<void> }>}
+ * @returns {Promise<{
+ *   input: Buffer | string,
+ *   raw?: { width: number, height: number, channels: 4 },
+ *   width: number,
+ *   height: number,
+ *   cleanup?: () => Promise<void>,
+ * }>}
  */
 async function sheetPixels(psdPath, options) {
   return psdPixels(psdPath, options)
@@ -189,7 +195,9 @@ async function prepareExport(p, lease) {
           ...base,
           hash,
           state: 'blocked',
-          reason: `Spread ${sp.n} has changed or its sheet has no verified content history. Render this spread before delivery; preserve any manual edits first.`,
+          reason:
+            `Spread ${sp.n} has changed or its sheet has no verified content history. Render this spread before ` +
+            'delivery; preserve any manual edits first.',
         }
       const sheetDigest = await fileDigest(psd)
       let dimensions
@@ -487,7 +495,9 @@ async function exportFailed(run, e) {
       () => true,
     ))
   )
-    e.message += ` Inspect prepared delivery work at ${stage} and any reported recovery history before retrying; the caller did not remove it.`
+    e.message +=
+      ` Inspect prepared delivery work at ${stage} and any reported recovery history before retrying; the ` +
+      'caller did not remove it.'
   if (e.code === 'DELIVERY_CANCELLED' && !requiresRecovery) {
     job.cancelled = true
     return

@@ -68,7 +68,9 @@ async function preserveNonemptyCache(file) {
   if (!info.isDirectory() || info.isSymbolicLink() || nonempty) {
     throw Object.assign(
       new Error(
-        `The cache ${file} contains existing files or uncertain ownership. All cache files, active private work and retained histories were preserved. Safe reclamation requires verified ownership and coordination with every cache writer; preserve this path before retrying.`,
+        `The cache ${file} contains existing files or uncertain ownership. All cache files, active private work and ` +
+          'retained histories were preserved. Safe reclamation requires verified ownership and coordination with ' +
+          'every cache writer; preserve this path before retrying.',
       ),
       /** @satisfies {Partial<RecoverableError>} */ ({ code: 'CACHE_CLEAR_PRESERVED', retainedPath: file }),
     )
@@ -124,7 +126,9 @@ async function clearStorage({ ids, album }) {
                   selected = checked.directories[id]
                 if (selected.descendantDirectories.length)
                   throw new Error(
-                    `The cache ${selected.path} contains retained recovery or unknown directories. Preserve ${selected.descendantDirectories.join(', ')} before clearing ordinary cache files; no histories were removed.`,
+                    `The cache ${selected.path} contains retained recovery or unknown directories. Preserve ` +
+                      `${selected.descendantDirectories.join(', ')} before clearing ordinary cache files; no ` +
+                      'histories were removed.',
                   )
                 if (selected.identity) await preserveNonemptyCache(selected.path)
               }

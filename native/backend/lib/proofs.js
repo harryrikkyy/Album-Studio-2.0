@@ -218,8 +218,10 @@ function strokeLayer(frame, scale) {
   const height = Math.ceil(frame.h * scale) + 2 * pad + 1
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
-    `<rect x="${(x - left - off).toFixed(2)}" y="${(y - top - off).toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}"` +
-    ` fill="none" stroke="${s.color}" stroke-opacity="${(s.opacity * frame.opacity).toFixed(3)}" stroke-width="${sw.toFixed(2)}"/></svg>`
+    `<rect x="${(x - left - off).toFixed(2)}" y="${(y - top - off).toFixed(2)}" width="${w.toFixed(2)}" ` +
+    `height="${h.toFixed(2)}"` +
+    ` fill="none" stroke="${s.color}" stroke-opacity="${(s.opacity * frame.opacity).toFixed(3)}" ` +
+    `stroke-width="${sw.toFixed(2)}"/></svg>`
   return { input: Buffer.from(svg), left, top }
 }
 

@@ -423,7 +423,8 @@ async function acquireProjectLease(input, { kind = 'project' } = {}) {
     } catch (error) {
       if (['EEXIST', 'ENOTEMPTY'].includes(error.code))
         throw conflict(
-          'Project lock recovery or release is already in progress or was interrupted. Inspect its preserved reclamation guard before retrying.',
+          'Project lock recovery or release is already in progress or was interrupted. Inspect its preserved ' +
+            'reclamation guard before retrying.',
           guardPath,
         )
       throw error
@@ -434,7 +435,8 @@ async function acquireProjectLease(input, { kind = 'project' } = {}) {
   try {
     if (await exists(guardPath))
       throw conflict(
-        'Project lock recovery or release is already in progress or was interrupted. Inspect the preserved reclamation guard before retrying.',
+        'Project lock recovery or release is already in progress or was interrupted. Inspect the preserved ' +
+          'reclamation guard before retrying.',
         guardPath,
       )
     try {

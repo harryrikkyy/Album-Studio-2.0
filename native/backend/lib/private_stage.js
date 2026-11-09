@@ -103,7 +103,8 @@ async function budget(parent, limits, requested = 0) {
   if (current.bytes + requested > limits.maxHistoryBytes || stages >= limits.maxHistoryStages)
     throw preserved(
       history,
-      `Private history reached its configured retention budget (${limits.maxHistoryBytes} bytes, ${limits.maxHistoryStages} stages).`,
+      `Private history reached its configured retention budget (${limits.maxHistoryBytes} bytes, ` +
+        `${limits.maxHistoryStages} stages).`,
       'PRIVATE_STAGE_BUDGET',
     )
   const available = await fs.promises.statfs(parent, { bigint: true })

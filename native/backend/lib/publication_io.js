@@ -20,7 +20,10 @@ const stat = (file) =>
   })
 /** @param {fs.BigIntStats} st @returns {FileNode} */
 const node = (st) => ({ dev: String(st.dev), ino: String(st.ino) })
-/** @param {{ dev: unknown, ino: unknown } | null | undefined} a @param {{ dev: unknown, ino: unknown } | null | undefined} b */
+/**
+ * @param {{ dev: unknown, ino: unknown } | null | undefined} a
+ * @param {{ dev: unknown, ino: unknown } | null | undefined} b
+ */
 const sameNode = (a, b) => !!a && !!b && String(a.dev) === String(b.dev) && String(a.ino) === String(b.ino)
 /** @param {fs.BigIntStats | null} a @param {fs.BigIntStats | null} b */
 const sameRead = (a, b) =>
@@ -32,7 +35,11 @@ const sameRead = (a, b) =>
   a.ctimeNs === b.ctimeNs &&
   a.mode === b.mode &&
   a.nlink === b.nlink
-/** @param {FileRecord | null} a @param {{ digest: string, size: string, stamp: string }} b @returns {a is FileRecord} */
+/**
+ * @param {FileRecord | null} a
+ * @param {{ digest: string, size: string, stamp: string }} b
+ * @returns {a is FileRecord}
+ */
 const matches = (a, b) => !!a && !!b && a.digest === b.digest && a.size === b.size && a.stamp === b.stamp
 // An lstat that still describes a verified record: the same regular inode, size, mtime and mode. No bytes are read.
 /** @param {fs.BigIntStats | null} info @param {FileRecord} r */
@@ -105,7 +112,11 @@ function createPublicationIO({ subject, changed, readRecord }) {
   }
   /**
    * Copy into an exclusive private name, never a hard link or a partially visible public file.
-   * @param {string} source @param {string} target @param {FileRecord} expected @param {number} [mode] @returns {Promise<FileRecord>}
+   * @param {string} source
+   * @param {string} target
+   * @param {FileRecord} expected
+   * @param {number} [mode]
+   * @returns {Promise<FileRecord>}
    */
   async function copyDetached(source, target, expected, mode = expected.mode) {
     const handle = await fs.promises.open(
@@ -149,7 +160,12 @@ function createPublicationIO({ subject, changed, readRecord }) {
     const info = await stat(file)
     if (info && sameIdentity(info, record)) known.set(path.basename(file), { info, record })
   }
-  /** @param {KnownSnapshots | undefined} known @param {string} file @param {number} [maximum] @returns {Promise<FileRecord | null>} */
+  /**
+   * @param {KnownSnapshots | undefined} known
+   * @param {string} file
+   * @param {number} [maximum]
+   * @returns {Promise<FileRecord | null>}
+   */
   async function retainedRecord(known, file, maximum) {
     const seen = known && known.get(path.basename(file))
     return seen && sameRead(seen.info, await stat(file)) ? seen.record : readRecord(file, maximum)

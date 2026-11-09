@@ -233,7 +233,8 @@ async function locked(context, work) {
       if (error.code !== 'EEXIST') throw error
       /** @type {RecoverableError} */
       const failure = new Error(
-        `Delivery lock recovery is already in progress, or was interrupted. Preserve and inspect ${reclaimFile} before retrying.`,
+        'Delivery lock recovery is already in progress, or was interrupted. Preserve and inspect ' +
+          `${reclaimFile} before retrying.`,
       )
       failure.recoveryLock = reclaimFile
       throw failure
@@ -294,7 +295,8 @@ async function locked(context, work) {
       ) {
         /** @type {RecoverableError} */
         const error = new Error(
-          `Delivery lock recovery is already in progress, or was interrupted. Preserve and inspect ${reclaimFile} before retrying.`,
+          'Delivery lock recovery is already in progress, or was interrupted. Preserve and inspect ' +
+            `${reclaimFile} before retrying.`,
         )
         error.recoveryLock = reclaimFile
         throw error
@@ -419,7 +421,8 @@ function recoveryError(stage, error) {
   const recoveryStage = error.recoveryStage || stage
   /** @type {RecoverableError} */
   const out = new Error(
-    `Delivery needs recovery. Keep ${recoveryStage} and its journal/backups; reconnect the drive or resolve the file conflict before exporting again. ${error.message}`,
+    `Delivery needs recovery. Keep ${recoveryStage} and its journal/backups; reconnect the drive or resolve the file ` +
+      `conflict before exporting again. ${error.message}`,
     { cause: error },
   )
   out.recoveryJournal = error.recoveryJournal || path.join(recoveryStage, JOURNAL)
@@ -624,7 +627,8 @@ async function recoverStage(context, stage, albumFile) {
           if (!matchesContent(captured, entry.after)) {
             await returnCapturedEdit(path.join(stage, entry.discard), entry.target, captured)
             throw new Error(
-              `Delivery rollback conflict: ${entry.target} changed during restoration; its captured file at ${path.join(stage, entry.discard)} was preserved.`,
+              `Delivery rollback conflict: ${entry.target} changed during restoration; its captured file at ` +
+                `${path.join(stage, entry.discard)} was preserved.`,
             )
           }
         }
@@ -847,7 +851,8 @@ async function installDelivery(context, stage, entries, journal, isCancelled, va
       if (!matches(captured, entry.before)) {
         await returnCapturedEdit(path.join(stage, entry.backup), entry.target, captured)
         throw new Error(
-          `Delivery file ${entry.target} changed during publication; its captured file at ${path.join(stage, entry.backup)} was preserved.`,
+          `Delivery file ${entry.target} changed during publication; its captured file at ` +
+            `${path.join(stage, entry.backup)} was preserved.`,
         )
       }
     }

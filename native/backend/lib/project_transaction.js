@@ -21,7 +21,8 @@ const stat = (file) =>
   })
 const changed = () =>
   new Error(
-    'The project or its backup changed during saving. The current revision and recovery copies have been preserved; review them before retrying.',
+    'The project or its backup changed during saving. The current revision and recovery copies have been preserved; ' +
+      'review them before retrying.',
   )
 
 async function record(file, maximum = MAX_PROJECT_BYTES) {
@@ -29,7 +30,8 @@ async function record(file, maximum = MAX_PROJECT_BYTES) {
   if (!before) return null
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n || before.size > BigInt(maximum))
     throw new Error(
-      `Project recovery file ${file} must be a regular, independent file no larger than ${maximum} bytes. Preserve the existing entry before retrying.`,
+      `Project recovery file ${file} must be a regular, independent file no larger than ${maximum} bytes. Preserve ` +
+        'the existing entry before retrying.',
     )
   const handle = await fs.promises.open(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0))
   try {
@@ -133,7 +135,8 @@ function recoveryError(stage, error) {
   const retained = error.recoveryStage || stage
   /** @type {RecoverableError} */
   const failure = new Error(
-    `${error.message} Project recovery evidence is retained at ${retained}. Keep that folder and the current project/backup before retrying.`,
+    `${error.message} Project recovery evidence is retained at ${retained}. Keep that folder and the current ` +
+      'project/backup before retrying.',
     { cause: error },
   )
   failure.recoveryStage = retained

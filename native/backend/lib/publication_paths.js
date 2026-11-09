@@ -16,7 +16,8 @@ function assertPublicationParent(folder) {
       continue
     /** @type {RecoverableError} */
     const error = new Error(
-      'Recovery evidence and application metadata cannot be changed by an ordinary save. Save your edits in a document folder to preserve the recovery files.',
+      'Recovery evidence and application metadata cannot be changed by an ordinary save. Save your edits in a ' +
+        'document folder to preserve the recovery files.',
     )
     error.code = 'PUBLICATION_PRIVATE_PATH'
     throw error

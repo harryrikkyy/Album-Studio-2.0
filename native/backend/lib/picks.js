@@ -29,7 +29,8 @@ async function thumbnailEvidence(folder) {
   const survey = await surveyFolder(folder, { includeEvidence: true })
   if (!survey.exists || !survey.evidence || survey.missing.length)
     throw new Error(
-      `The photo previews in ${folder} changed or could not be verified. Refresh them and resolve any edited preview before scoring.`,
+      `The photo previews in ${folder} changed or could not be verified. Refresh them and resolve any edited ` +
+        'preview before scoring.',
     )
   const photos = survey.evidence.sort((a, b) => a.thumb.localeCompare(b.thumb))
   const key = crypto
@@ -61,7 +62,8 @@ async function cachedScores(file, key) {
     (await fileDigest(file)) !== record.digest
   )
     throw new Error(
-      `The photo-score cache ${file} was edited or cannot be verified. Its bytes have been preserved; rebuild in a new cache folder.`,
+      `The photo-score cache ${file} was edited or cannot be verified. Its bytes have been preserved; rebuild ` +
+        'in a new cache folder.',
     )
   const scores = await readEvidence(file, 64 * 1024 * 1024)
   if (!Array.isArray(scores) || (await fileDigest(file)) !== record.digest)
@@ -159,7 +161,18 @@ async function scoreThumbnails(folder, snapshot, cacheFile, progress) {
 
 /**
  * Scores for the photos of `folders`.
- * @returns {Promise<{ photos: { thumb: string, base: string, folder: string, orient: 'h'|'v', sharpness: number, exposure: number, blackPct: number, whitePct: number, hash: string, error?: string }[] }>}
+ * @returns {Promise<{ photos: {
+ *   thumb: string,
+ *   base: string,
+ *   folder: string,
+ *   orient: 'h'|'v',
+ *   sharpness: number,
+ *   exposure: number,
+ *   blackPct: number,
+ *   whitePct: number,
+ *   hash: string,
+ *   error?: string,
+ * }[] }>}
  */
 async function analyzePhotos({ folders }, { emit }) {
   if (!Array.isArray(folders) || !folders.length) throw new Error('Choose a folder of photos.')
@@ -175,7 +188,8 @@ async function analyzePhotos({ folders }, { emit }) {
       )
       if (result.failed.length)
         throw new Error(
-          `Photo previews could not be refreshed. Resolve these preserved thumbnails before scoring: ${result.failed.join('; ')}`,
+          'Photo previews could not be refreshed. Resolve these preserved thumbnails before scoring: ' +
+            `${result.failed.join('; ')}`,
         )
     }
     const snapshot = await thumbnailEvidence(folder)

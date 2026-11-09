@@ -8,7 +8,8 @@ const crypto = require('crypto')
 const { isDeepStrictEqual } = require('util')
 const MAX_CACHE_BYTES = 64 * 1024 * 1024
 const MAX_JOURNAL_BYTES = 65536
-const MAX_SHEET_BYTES = Number.MAX_SAFE_INTEGER // The supported positional file-offset bound, not an in-memory allocation.
+// The supported positional file-offset bound, not an in-memory allocation.
+const MAX_SHEET_BYTES = Number.MAX_SAFE_INTEGER
 const STAGE = /^render-[a-f0-9-]{36}$/
 const SHA = /^[a-f0-9]{64}$/
 const stat = (file) =>
@@ -22,7 +23,8 @@ const matches = (a, b) => content(a, b) && a.stamp === b.stamp
 const owned = (a, b) => matches(a, b) && sameNode(a.node, b.node) && a.mode === b.mode
 const changed = (what) =>
   new Error(
-    `The ${what} changed during rendering. Existing files and detached recovery snapshots were preserved; review them before retrying.`,
+    `The ${what} changed during rendering. Existing files and detached recovery snapshots were preserved; review ` +
+      'them before retrying.',
   )
 function stopped(check) {
   if (check && check()) {
@@ -105,7 +107,8 @@ function failureAt(stage, error, committed = false, result) {
   const retained = error.recoveryStage || stage
   /** @type {RecoverableError} */
   const failure = new Error(
-    `${error.message} Render recovery evidence is retained at ${retained}. Preserve that folder and the current sheet/cache before retrying.`,
+    `${error.message} Render recovery evidence is retained at ${retained}. Preserve that folder and the current ` +
+      'sheet/cache before retrying.',
     { cause: error },
   )
   failure.recoveryStage = retained
@@ -396,7 +399,8 @@ async function assertRendersSettled(output) {
     const stage = path.join(metadata, name)
     throw Object.assign(
       new Error(
-        `An earlier render must finish recovery before this sheet can be saved. Reopen the album's render/export plan; preserve the evidence at ${stage}.`,
+        `An earlier render must finish recovery before this sheet can be saved. Reopen the album's render/export ` +
+          `plan; preserve the evidence at ${stage}.`,
       ),
       /** @satisfies {Partial<RecoverableError>} */ ({
         code: 'RENDER_RECOVERY_REQUIRED',

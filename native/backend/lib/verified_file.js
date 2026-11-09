@@ -9,9 +9,23 @@ const CHUNK = 1024 * 1024
 const MAX_RETAINED_BYTES = 64 * 1024 * 1024
 /**
  * @typedef {{ dev: string, ino: string }} FileNode
- * @typedef {{ digest: string, size: string, stamp: string, node: FileNode, mode: number, mtimeMs: number, atimeMs: number, bytes?: Buffer }} FileRecord
+ * @typedef {{
+ *   digest: string,
+ *   size: string,
+ *   stamp: string,
+ *   node: FileNode,
+ *   mode: number,
+ *   mtimeMs: number,
+ *   atimeMs: number,
+ *   bytes?: Buffer,
+ * }} FileRecord
  * @typedef {{ sink?: (bytes: Buffer, position: number) => Promise<void>, expectedDigest?: string | null }} ReadOptions
- * @typedef {(file: string, maximum?: number, retain?: boolean, options?: ReadOptions) => Promise<FileRecord | null>} ReadRecord
+ * @typedef {(
+ *   file: string,
+ *   maximum?: number,
+ *   retain?: boolean,
+ *   options?: ReadOptions,
+ * ) => Promise<FileRecord | null>} ReadRecord
  */
 /** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
 /** @param {string} file @returns {Promise<fs.BigIntStats | null>} */
@@ -22,7 +36,10 @@ const stat = (file) =>
   })
 /** @param {fs.BigIntStats} st @returns {FileNode} */
 const node = (st) => ({ dev: String(st.dev), ino: String(st.ino) })
-/** @param {{ dev: unknown, ino: unknown } | null | undefined} a @param {{ dev: unknown, ino: unknown } | null | undefined} b */
+/**
+ * @param {{ dev: unknown, ino: unknown } | null | undefined} a
+ * @param {{ dev: unknown, ino: unknown } | null | undefined} b
+ */
 const sameNode = (a, b) => !!a && !!b && String(a.dev) === String(b.dev) && String(a.ino) === String(b.ino)
 /** @param {fs.BigIntStats | null} a @param {fs.BigIntStats | null} b */
 const sameRead = (a, b) =>
@@ -120,7 +137,8 @@ function createVerifiedFileReader({ label, changed }) {
       before.size > BigInt(maximum)
     )
       throw new Error(
-        `${label} file ${file} must be a regular, independent file within the ${maximum}-byte policy. Preserve it before retrying.`,
+        `${label} file ${file} must be a regular, independent file within the ${maximum}-byte policy. ` +
+          'Preserve it before retrying.',
       )
     if (retain && before.size > BigInt(MAX_RETAINED_BYTES))
       throw new Error(

@@ -36,7 +36,9 @@ function renameExclusive(source, target) {
           return
         }
         const code = /^([A-Z]+):/m.exec(stderr || '')
-        const missing = `The atomic publication helper is missing (looked for ${candidates.join(', ')}). Rebuild the pinned native engine/helpers or set ALBUM_STUDIO_RENAME_CLI before publishing; all existing files were preserved.`
+        const missing =
+          `The atomic publication helper is missing (looked for ${candidates.join(', ')}). Rebuild the pinned ` +
+          'native engine/helpers or set ALBUM_STUDIO_RENAME_CLI before publishing; all existing files were preserved.'
         // Without a code prefix, execFile reports the helper's exit as a number (or null when killed).
         /** @type {Omit<RecoverableError, 'code'> & { code?: string | number | null }} */
         const failure = new Error(

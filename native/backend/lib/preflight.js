@@ -85,7 +85,8 @@ function checkLabSpec(spec, { add, fail }) {
   add(
     'warnings',
     'lab_layout_unverified',
-    'The lab dimensions are checked; actual bleed, safe-area, gutter and printer colour compliance still require verification.',
+    'The lab dimensions are checked; actual bleed, safe-area, gutter and printer colour compliance still ' +
+      'require verification.',
   )
   if (spec.profile && !/^s-?rgb$/i.test(spec.profile))
     fail(

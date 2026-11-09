@@ -11,7 +11,8 @@ let active = null
 async function reserveJob(kind, album) {
   if (active)
     throw new Error(
-      `An ${active.kind === 'export' ? 'export' : 'album render'} is already starting or running. Wait for it, or stop it.`,
+      `An ${active.kind === 'export' ? 'export' : 'album render'} is already starting or running. ` +
+        'Wait for it, or stop it.',
     )
   const lease = {
     id: crypto.randomUUID(),
@@ -96,7 +97,8 @@ function assertProjectIdle(file, folder) {
   const keys = [file, folder].map((p) => path.resolve(p))
   if ([active.requested, active.album, active.file].some((p) => p && keys.includes(p))) {
     throw new Error(
-      `This album is ${active.kind === 'export' ? 'exporting' : 'rendering'}. Wait for the job to finish, or stop it before editing.`,
+      `This album is ${active.kind === 'export' ? 'exporting' : 'rendering'}. Wait for the job to finish, or ` +
+        'stop it before editing.',
     )
   }
 }

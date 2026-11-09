@@ -54,7 +54,8 @@ async function thumbState(src, dest, sourceKey) {
     throw new Error(`The thumbnail evidence for ${dest} is invalid. Its existing bytes have been preserved.`)
   if (record && digest && record.digest !== digest)
     throw new Error(
-      `The thumbnail ${dest} was edited or changed. Its bytes have been preserved; resolve this preview before refreshing it.`,
+      `The thumbnail ${dest} was edited or changed. Its bytes have been preserved; resolve this preview ` +
+        'before refreshing it.',
     )
   return {
     record,

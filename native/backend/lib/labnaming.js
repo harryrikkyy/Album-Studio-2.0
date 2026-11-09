@@ -84,7 +84,8 @@ async function thumbFor(file) {
         width,
         height,
         warning:
-          'A stored PSD/PSB JPEG preview could not be read within the first 4 MiB. The layered sheet has not been rendered or visually verified.',
+          'A stored PSD/PSB JPEG preview could not be read within the first 4 MiB. The layered sheet has not been ' +
+          'rendered or visually verified.',
       }
     }
     await unchangedSource(file, sourceKey, identity)
@@ -244,7 +245,8 @@ async function moveExclusive(from, to, entry, journal, journalFile) {
 function recoveryError(file, error) {
   /** @type {RecoverableError} */
   const out = new Error(
-    `Lab renaming needs recovery. Keep ${file} and reconnect the drive or resolve the reported file conflict, then reopen the folder. ${error.message}`,
+    `Lab renaming needs recovery. Keep ${file} and reconnect the drive or resolve the reported file conflict, then ` +
+      `reopen the folder. ${error.message}`,
     { cause: error },
   )
   out.recoveryJournal = file
@@ -420,7 +422,8 @@ async function withFolderLock(folder, rename, work) {
         } else {
           /** @type {RecoverableError} */
           const error = new Error(
-            `The rename finished, but folder lock cleanup failed at ${lockFile}. Reconnect the drive before retrying. ${e.message}`,
+            `The rename finished, but folder lock cleanup failed at ${lockFile}. Reconnect the drive before ` +
+              `retrying. ${e.message}`,
             { cause: e },
           )
           error.recoveryLock = lockFile
