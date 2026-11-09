@@ -44,6 +44,21 @@
       "count": 1
     }
   },
+  "native/ui/src/main.tsx": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "native/ui/src/places/Deliver.tsx": {
+    "complexity": {
+      "count": 3
+    }
+  },
+  "native/ui/src/places/albums/NewAlbum.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
   "native/ui/src/places/plan/FrameAdjust.tsx": {
     "jsx-a11y/no-noninteractive-element-interactions": {
       "count": 1
@@ -57,11 +72,44 @@
       "count": 1
     }
   },
+  "native/ui/src/places/plan/Pool.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
   "native/ui/src/places/plan/SpreadView.tsx": {
+    "complexity": {
+      "count": 2
+    },
     "jsx-a11y/click-events-have-key-events": {
       "count": 1
     },
     "jsx-a11y/no-static-element-interactions": {
+      "count": 1
+    }
+  },
+  "native/ui/src/places/plan/TemplateBrowser.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "native/ui/src/places/tools/BestPicks.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "native/ui/src/places/tools/LabNaming.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "native/ui/src/plan_logic.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "native/ui/src/render.ts": {
+    "complexity": {
       "count": 1
     }
   }

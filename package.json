@@ -7,7 +7,6 @@
   "license": "MIT",
   "scripts": {
     "check:architecture": "node native/scripts/check-architecture.mjs",
-    "check:readability": "node native/scripts/check-readability.mjs",
     "pretest": "npm run check:architecture",
     "build": "native/scripts/package-mac.sh",
     "start": "open \"native/dist/Album Studio.app\"",
@@ -15,7 +14,7 @@
     "test:shared": "node --test test/*.test.js",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-lines=88 --test-coverage-branches=88 test/*.test.js",
     "test:strict": "npm run check:architecture && npm run test:coverage && npm --prefix native/backend run test:coverage && npm --prefix native/ui test",
-    "lint": "npm run lint:eslint && npm run check:readability",
+    "lint": "npm run lint:eslint",
     "lint:eslint": "eslint --max-warnings 0 eslint.config.mjs src test server scripts bench native",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
