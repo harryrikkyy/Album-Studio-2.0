@@ -26,8 +26,8 @@ function printCanvas(width, height, settings) {
     targetWidth * targetHeight > MAX_CANVAS_PIXELS
   )
     throw new Error(
-      `This print canvas exceeds the ${Math.floor(MAX_CANVAS_PIXELS / 1e6)} megapixel application limit. Choose a ` +
-        'smaller physical size or resolution.',
+      `This print canvas exceeds the ${Math.floor(MAX_CANVAS_PIXELS / 1e6)} megapixel application limit. ` +
+        'Choose a smaller physical size or resolution.',
     )
   return { width: targetWidth, height: targetHeight, scale: targetHeight / height, ppi: settings.ppi }
 }
@@ -48,8 +48,9 @@ function validateSheetPrint({ width, height }, settings, spec, n) {
     throw new Error('The sheet has invalid dimensions.')
   if (settings.size === 'print' && height / settings.heightInches + 1e-7 < settings.ppi)
     throw new Error(
-      `Spread ${n}'s sheet supplies ${(height / settings.heightInches).toFixed(1)} PPI at this print size, below the ` +
-        `configured ${settings.ppi} PPI policy. Render a larger sheet or choose a smaller physical print size.`,
+      `Spread ${n}'s sheet supplies ${(height / settings.heightInches).toFixed(1)} PPI at this print size, ` +
+        `below the configured ${settings.ppi} PPI policy. ` +
+        'Render a larger sheet or choose a smaller physical print size.',
     )
   if (
     spec &&

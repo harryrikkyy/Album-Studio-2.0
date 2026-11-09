@@ -440,8 +440,9 @@ const OPS = {
       )
     )
       throw new Error(
-        'Two source aliases refer to the same physical files with different saved identities or edits. Choose the ' +
-          'original source folder in Album Settings before auto-fill; all saved IDs and edits were preserved.',
+        'Two source aliases refer to the same physical files with different saved identities or edits. ' +
+          'Choose the original source folder in Album Settings before auto-fill; ' +
+          'all saved IDs and edits were preserved.',
       )
     // `ids`: only these photos (Best picks); otherwise every photo of the album.
     const ids = Array.isArray(opts && opts.ids) ? ctx.model.pool.filter((id) => opts.ids.includes(id)) : ctx.model.pool

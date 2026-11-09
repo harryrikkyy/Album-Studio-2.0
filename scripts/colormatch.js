@@ -199,8 +199,8 @@ function printDiagnosis(refInfo, candInfo, maxSignedBias) {
   }
   if (maxSignedBias > 4) {
     console.log(
-      `⚠ systematic colour shift detected (≈${maxSignedBias.toFixed(1)} on one channel). This is a profile/gamma ` +
-        'mismatch, not noise — fixable by aligning colour management.',
+      `⚠ systematic colour shift detected (≈${maxSignedBias.toFixed(1)} on one channel). ` +
+        'This is a profile/gamma mismatch, not noise — fixable by aligning colour management.',
     )
   }
 }
@@ -219,8 +219,8 @@ function verdictOf(overallMAE, maxSignedBias, blurMae) {
   if (colorAligned && !structural) {
     return {
       verdict:
-        `🟢 MATCH — colour + layout align; residual (MAE ${overallMAE.toFixed(1)}, blur ${blurMae.toFixed(1)}) is ` +
-        'resolution/edge detail, harmless for a preview.',
+        `🟢 MATCH — colour + layout align; residual (MAE ${overallMAE.toFixed(1)}, blur ${blurMae.toFixed(1)}) ` +
+        'is resolution/edge detail, harmless for a preview.',
       code: 0,
     }
   }

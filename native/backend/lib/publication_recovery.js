@@ -31,8 +31,8 @@ async function recoverOutputFiles(project, outputs, output, { delivery = false }
     } catch (error) {
       if (error.publicationCommitted)
         error.message =
-          'An earlier native save committed; its recovery must finish before a new output ' +
-          `operation. ${error.message}`
+          'An earlier native save committed; its recovery must finish before a new output operation. ' +
+          `${error.message}`
       failure = error
     }
     try {

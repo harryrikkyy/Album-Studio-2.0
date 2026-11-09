@@ -99,10 +99,10 @@ export function generateContractTypes(root = DEFAULT_ROOT) {
     '}',
     'export type EventName = keyof EventContracts',
     'export type EventData<E extends EventName> = EventContracts[E]',
-    'export type RequestEnvelope<M extends MethodName = MethodName> = { id: number; method: M; ' +
-      'params?: MethodParams<M> }',
-    'export type ReplyEnvelope<M extends MethodName = MethodName> = { id: number; ok: true; result: MethodResult<M> ' +
-      '} | (Definitions["FailureReply"])',
+    'export type RequestEnvelope<M extends MethodName = MethodName> = { id: number; method: M; params?: ' +
+      'MethodParams<M> }',
+    'export type ReplyEnvelope<M extends MethodName = MethodName> = { id: number; ok: true; result: ' +
+      'MethodResult<M> } | (Definitions["FailureReply"])',
     'export type EventEnvelope<E extends EventName = EventName> = { event: E; data?: EventData<E> }',
     '',
   )
@@ -122,8 +122,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (check) {
       if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== expected)
         throw Error(
-          'Canonical types.ts differs from the schema/manifest. Run node native/scripts/generate-contract-types.mjs ' +
-            'and review the generated diff.',
+          'Canonical types.ts differs from the schema/manifest. ' +
+            'Run node native/scripts/generate-contract-types.mjs and review the generated diff.',
         )
       process.stdout.write('Canonical contract types match the schema and manifest.\n')
     } else {

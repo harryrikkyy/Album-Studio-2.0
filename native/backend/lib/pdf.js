@@ -17,8 +17,8 @@ const MAX_JPEG_PIXELS = MAX_JPEG_SOURCE_BYTES / 4
 
 function jpegError(detail) {
   return new Error(
-    `The JPEG page cannot be included safely (${detail}). Export this page's JPEG again, or restore a valid smaller ` +
-      'image before making the PDF.',
+    `The JPEG page cannot be included safely (${detail}). ` +
+      `Export this page's JPEG again, or restore a valid smaller image before making the PDF.`,
   )
 }
 
@@ -220,8 +220,8 @@ async function writeJpegPdf(file, pages, opts = {}) {
     )
     await obj(
       3,
-      `<< /Producer (Album Studio) /Title (${esc(opts.title || 'Album')}) /CreationDate ` +
-        `(D:${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}Z) >>`,
+      `<< /Producer (Album Studio) /Title (${esc(opts.title || 'Album')}) ` +
+        `/CreationDate (D:${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}Z) >>`,
     )
     for (let i = 0; i < pages.length; i++) {
       const jpeg = await readJpeg(pages[i].path)
@@ -273,8 +273,9 @@ async function writeJpegPdf(file, pages, opts = {}) {
       // Match the source-to-sRGB proof policy. PDF's default relative colourimetric
       // intent changes LUT-profile CMYK colours compared with perceptual conversion.
       await write(
-        `${n + 2} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${size.width} /Height ${size.height} /ColorSpace ` +
-          `${space} /Intent /Perceptual /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`,
+        `${n + 2} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${size.width} /Height ${size.height} ` +
+          `/ColorSpace ${space} /Intent /Perceptual /BitsPerComponent 8 /Filter /DCTDecode ` +
+          `/Length ${jpeg.length} >>\nstream\n`,
       )
       await write(jpeg)
       await write('\nendstream\nendobj\n')

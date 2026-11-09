@@ -115,14 +115,14 @@ async function verifiedDerived(file, out, sourceKey, recipe) {
     (record.rotation !== undefined && ![0, 90, 180, 270].includes(record.rotation))
   ) {
     throw new Error(
-      `The derived cache ${out} has unverified or incomplete evidence. Its existing bytes have been preserved; use a ` +
-        'new cache folder to rebuild.',
+      `The derived cache ${out} has unverified or incomplete evidence. ` +
+        'Its existing bytes have been preserved; use a new cache folder to rebuild.',
     )
   }
   if ((await fileDigest(out)) !== record.digest)
     throw new Error(
-      `The derived cache ${out} was edited or changed. Its bytes have been preserved; use a new ` +
-        'cache folder to rebuild.',
+      `The derived cache ${out} was edited or changed. ` +
+        'Its bytes have been preserved; use a new cache folder to rebuild.',
     )
   await unchangedSource(file, sourceKey)
   return { file: out, rotation: record.rotation || 0, digest: record.digest, sourceKey }

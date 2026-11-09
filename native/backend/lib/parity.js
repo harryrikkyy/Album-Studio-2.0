@@ -165,8 +165,8 @@ async function applyLayerEdits(pc, templatePath, layerEdits) {
     const pair = pairs.get(agId)
     if (!pair || !pair.pc) {
       warnings.push(
-        `a template layer edited in the spread editor (${pair ? `“${pair.ag.name}”` : agId}) wasn't found in the ` +
-          'template; that edit was left out',
+        `a template layer edited in the spread editor (${pair ? `“${pair.ag.name}”` : agId}) ` +
+          `wasn't found in the template; that edit was left out`,
       )
       continue
     }

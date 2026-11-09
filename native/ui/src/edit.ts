@@ -91,8 +91,8 @@ function explain(report: Report | undefined) {
   for (const m of report.noTemplate ?? []) {
     toast(
       'error',
-      `No template in this album’s collections takes ${describeSlots(m.h, m.v)} photos. Spread ${m.n} keeps its ` +
-        'template; photos without a frame won’t show.',
+      `No template in this album’s collections takes ${describeSlots(m.h, m.v)} photos. ` +
+        `Spread ${m.n} keeps its template; photos without a frame won’t show.`,
       9000,
     )
   }
@@ -152,8 +152,8 @@ onEvent('proofs.failed', (d) => {
   toast(
     'error',
     budget
-      ? 'Preview generation paused because recovery storage is full. Your album is saved. Review ' +
-          'retained work in Settings.'
+      ? 'Preview generation paused because recovery storage is full. Your album is saved. ' +
+          'Review retained work in Settings.'
       : `The preview of spread ${e.n} couldn’t be drawn: ${e.error}`,
     0,
     budget ? `preview-storage:${e.album}` : `preview:${e.album}:${e.n}`,

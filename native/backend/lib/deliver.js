@@ -196,8 +196,8 @@ async function prepareExport(p, lease) {
           hash,
           state: 'blocked',
           reason:
-            `Spread ${sp.n} has changed or its sheet has no verified content history. Render this spread before ` +
-            'delivery; preserve any manual edits first.',
+            `Spread ${sp.n} has changed or its sheet has no verified content history. ` +
+            'Render this spread before delivery; preserve any manual edits first.',
         }
       const sheetDigest = await fileDigest(psd)
       let dimensions
@@ -496,8 +496,8 @@ async function exportFailed(run, e) {
     ))
   )
     e.message +=
-      ` Inspect prepared delivery work at ${stage} and any reported recovery history before retrying; the ` +
-      'caller did not remove it.'
+      ` Inspect prepared delivery work at ${stage} and any reported recovery history before retrying; ` +
+      'the caller did not remove it.'
   if (e.code === 'DELIVERY_CANCELLED' && !requiresRecovery) {
     job.cancelled = true
     return

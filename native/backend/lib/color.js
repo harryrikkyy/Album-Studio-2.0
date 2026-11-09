@@ -34,8 +34,8 @@ const LONG_LAYER_KEYS = new Set([
 
 function compositeError(detail) {
   return new Error(
-    `The sheet composite cannot be delivered safely (${detail}). Save a real compatibility composite, or convert and ` +
-      'save an 8-bit RGB sheet in the editor.',
+    `The sheet composite cannot be delivered safely (${detail}). ` +
+      'Save a real compatibility composite, or convert and save an 8-bit RGB sheet in the editor.',
   )
 }
 
@@ -61,8 +61,8 @@ async function readPsdBuffer(file) {
     if (!opened.isFile() || !same(before, opened)) throw changed()
     if (opened.size > BigInt(MAX_PSD_SOURCE_BYTES))
       throw compositeError(
-        'source file is 2 GiB or larger, past the source-reading policy; save a smaller compatibility sheet or ' +
-          'template in the editor',
+        'source file is 2 GiB or larger, past the source-reading policy; ' +
+          'save a smaller compatibility sheet or template in the editor',
       )
     const buf = Buffer.allocUnsafe(Number(opened.size))
     let at = 0
@@ -619,8 +619,9 @@ async function writeProfiledTiff(header, pixels, width, height, { inMemory = fal
 
 function cmykError(detail) {
   return new Error(
-    `The CMYK sheet cannot be delivered safely (${detail}). Save a real compatibility composite with its CMYK ` +
-      'profile, or convert and save an 8-bit RGB sheet in the editor.',
+    `The CMYK sheet cannot be delivered safely (${detail}). ` +
+      'Save a real compatibility composite with its CMYK profile, ' +
+      'or convert and save an 8-bit RGB sheet in the editor.',
   )
 }
 
@@ -831,8 +832,8 @@ async function verifiedEngineOutput(stage, out, profile) {
   const meta = await require('../../../src/sharp_config').getSharp()(out, { failOn: 'warning' }).metadata()
   if (profile && !meta.icc)
     throw new Error(
-      'The editor render did not retain a verifiable colour profile. Save an 8-bit RGB sheet with its compatibility ' +
-        'composite before delivery.',
+      'The editor render did not retain a verifiable colour profile. ' +
+        'Save an 8-bit RGB sheet with its compatibility composite before delivery.',
     )
   if (meta.icc) await assertProfileUsable(meta.icc)
   return { input: out, width: meta.width, height: meta.height, cleanup: colourCleanup(stage) }
@@ -847,8 +848,8 @@ async function psdPixels(psdPath, { buffer, inMemory = false } = {}) {
   const buf = buffer || (await readPsdBuffer(psdPath))
   if (buf.length > MAX_PSD_SOURCE_BYTES)
     throw compositeError(
-      'source file is 2 GiB or larger, past the source-reading policy; save a smaller compatibility sheet or ' +
-        'template in the editor',
+      'source file is 2 GiB or larger, past the source-reading policy; ' +
+        'save a smaller compatibility sheet or template in the editor',
     )
   const source = compositeMetadata(buf),
     profile = psdProfile(buf)

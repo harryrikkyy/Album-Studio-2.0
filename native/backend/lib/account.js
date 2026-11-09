@@ -326,9 +326,9 @@ async function signOut() {
 // ── Google sign-in ─────────────────────────────────────────────────────────
 
 const PAGE_STYLE =
-  'body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111;color:#eee;font:15px/1.5 ' +
-  '-apple-system,BlinkMacSystemFont,sans-serif}main{max-width:420px;padding:32px;text-align:center}h1{font-size:20px;' +
-  'font-weight:600;margin:0 0 8px}p{margin:0;color:#aaa}'
+  'body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111;color:#eee;' +
+  'font:15px/1.5 -apple-system,BlinkMacSystemFont,sans-serif}main{max-width:420px;padding:32px;' +
+  'text-align:center}h1{font-size:20px;font-weight:600;margin:0 0 8px}p{margin:0;color:#aaa}'
 const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 function page(res, status, title, text) {
@@ -411,8 +411,8 @@ async function signIn(_p = {}, { emit } = {}) {
   }
   if (!configured()) {
     throw new Error(
-      'Sign-in isn’t set up in this copy of Album Studio: its Google and Firebase settings are missing. Ask Creative ' +
-        'Hubb for the settings file.',
+      'Sign-in isn’t set up in this copy of Album Studio: its Google and Firebase settings are missing. ' +
+        'Ask Creative Hubb for the settings file.',
     )
   }
   /** @type {{ url: string | null, cancel: () => void, done: ReturnType<typeof run> | null, generation: number }} */
@@ -438,8 +438,8 @@ async function run(me, emit) {
       reject(
         e.code === 'EADDRINUSE'
           ? new Error(
-              'Something else on this Mac is using the sign-in address (port 9842), perhaps the Album Toolkit’s ' +
-                'sign-in window. Close it, then try again.',
+              'Something else on this Mac is using the sign-in address (port 9842), ' +
+                'perhaps the Album Toolkit’s sign-in window. Close it, then try again.',
             )
           : e,
       ),

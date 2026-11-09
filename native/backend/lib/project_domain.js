@@ -56,8 +56,8 @@ const OP_NAMES = Object.freeze([
 function invalid(field, detail, code = 'PROJECT_INVALID') {
   /** @type {RecoverableError} */
   const error = new Error(
-    `Invalid project ${field}: ${detail}. Preserve the original project and correct this field or restore its ` +
-      'backup before retrying.',
+    `Invalid project ${field}: ${detail}. ` +
+      'Preserve the original project and correct this field or restore its backup before retrying.',
   )
   error.code = code
   error.field = field

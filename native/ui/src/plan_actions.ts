@@ -103,8 +103,8 @@ export async function placeWithTemplate(ids: string[], templateId: string, templ
   poolAnchor.value = null
   toast(
     'ok',
-    `${plural(ids.length, 'photo')} on ${empty ? '' : 'a new '}spread ${n} with ` +
-      `${templateLabel(templateName)}. ⌘Z undoes it.`,
+    `${plural(ids.length, 'photo')} on ${empty ? '' : 'a new '}spread ${n} with ${templateLabel(templateName)}. ` +
+      '⌘Z undoes it.',
   )
 }
 

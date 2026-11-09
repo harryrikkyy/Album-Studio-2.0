@@ -333,8 +333,8 @@ async function refreshSheetProof(run, work, inputValues, committedWarnings) {
     })
   } catch (error) {
     committedWarnings.push(
-      `The print sheet is saved, but its preview could not be refreshed: ${error.message} Refresh previews after ` +
-        'resolving this problem.',
+      'The print sheet is saved, but its preview could not be refreshed: ' +
+        `${error.message} Refresh previews after resolving this problem.`,
     )
   }
 }
@@ -566,8 +566,8 @@ async function renderPlan({ album: albumPath, ...p }) {
                 id: s.id,
                 state: verified && entryHash(record) === hash && resolutionReady ? 'current' : 'stale',
                 reason: !verified
-                  ? 'This older sheet has no verified content history. Preserve manual work before explicitly ' +
-                    'rendering a replacement.'
+                  ? 'This older sheet has no verified content history. ' +
+                    'Preserve manual work before explicitly rendering a replacement.'
                   : resolutionReady
                     ? undefined
                     : 'Render at the configured print resolution',

@@ -93,10 +93,10 @@ function parseOptions() {
     if (key === '--help') {
       console.log(
         'node bench/native_pipeline_bench.js [--profile pilot|small|typical|large] [--disk-gib 4] [--rss-gib 5] ' +
-          '[--timeout-seconds 900]\n' +
-          'Set ALBUM_STUDIO_PHOTOCRAFT_CLI and ALBUM_STUDIO_RENAME_CLI. Optional ALBUM_STUDIO_PDFTOPPM.\n' +
-          'Creates a fresh disposable bench/fixture/native-pipeline-* directory, retains its report and data, and ' +
-          'never scans customer folders. Larger profiles require an explicit disk budget after pilot review. ' +
+          '[--timeout-seconds 900]\nSet ALBUM_STUDIO_PHOTOCRAFT_CLI and ALBUM_STUDIO_RENAME_CLI. ' +
+          'Optional ALBUM_STUDIO_PDFTOPPM.\nCreates a fresh disposable bench/fixture/native-pipeline-* directory, ' +
+          'retains its report and data, and never scans customer folders. ' +
+          'Larger profiles require an explicit disk budget after pilot review. ' +
           'Defined profiles are synthetic workloads, not measured customer distributions.',
       )
       process.exit(0)
@@ -155,8 +155,8 @@ async function coordinator() {
       'Synthetic independent textured JPEGs; no camera/RAW/HEIC corpus or photographic content certification.',
       'Simple three-rectangle RGB PSD; no decorative, large layered, text, CMYK or spot-colour template corpus.',
       'Headless backend only; WKWebView/native UI latency, accessibility and customer workflows remain unverified.',
-      'Cold means fresh application-owned caches in a new process; OS page caches are not flushed and source ' +
-        'generation warms filesystem caches.',
+      'Cold means fresh application-owned caches in a new process; ' +
+        'OS page caches are not flushed and source generation warms filesystem caches.',
       'Sampled process-tree RSS can miss short peaks and does not include kernel/GPU/shared-memory accounting.',
       'ps CPU percentages are sampled process-lifetime averages, not instantaneous CPU utilization or total energy.',
       'Defined small/typical/large are harness workload labels, not established customer distributions.',

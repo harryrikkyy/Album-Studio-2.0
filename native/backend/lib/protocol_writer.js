@@ -55,8 +55,8 @@ function createProtocolWriter(stream, options = {}) {
   const terminalError = (item) =>
     failure(
       'PROTOCOL_STREAM_FAILED',
-      `The protocol output is unavailable: ${terminal?.message || 'the stream closed'}. Inspect completed work ` +
-        'before retrying an operation.',
+      `The protocol output is unavailable: ${terminal?.message || 'the stream closed'}. ` +
+        'Inspect completed work before retrying an operation.',
       item,
       terminal,
     )

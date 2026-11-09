@@ -533,8 +533,8 @@ export function Deliver() {
                 onClick={() => startRender(null, true)}
                 title={
                   editedCount
-                    ? `Render every spread again, even unchanged ones. ${plural(editedCount, 'sheet')} edited in the ` +
-                      `editor ${editedCount > 1 ? 'are' : 'is'} kept.`
+                    ? 'Render every spread again, even unchanged ones. ' +
+                      `${plural(editedCount, 'sheet')} edited in the editor ${editedCount > 1 ? 'are' : 'is'} kept.`
                     : 'Render every spread again, even unchanged ones'
                 }
               >
@@ -616,8 +616,8 @@ export function Deliver() {
                       class={`chip chip--${isNow ? 'now' : st?.edited ? 'edited' : (state ?? 'loading')}`}
                       title={
                         st?.edited
-                          ? 'Saved from the editor after it was rendered. Renders keep it unless you choose this ' +
-                            'spread and render it.'
+                          ? 'Saved from the editor after it was rendered. ' +
+                            'Renders keep it unless you choose this spread and render it.'
                           : undefined
                       }
                     >

@@ -44,8 +44,8 @@ async function readRenderCacheSnapshot(output, { albumFile } = {}) {
   } catch (error) {
     if (error.code === 'ENOENT') return { data: {}, revision: null }
     throw new Error(
-      `The rendered-sheet record ${renderCachePath(output)} could not be verified: ${error.message} Its existing ` +
-        'bytes were preserved.',
+      `The rendered-sheet record ${renderCachePath(output)} could not be verified: ` +
+        `${error.message} Its existing bytes were preserved.`,
     )
   }
   if (albumFile && data.albumFile !== undefined) {
@@ -54,8 +54,8 @@ async function readRenderCacheSnapshot(output, { albumFile } = {}) {
     if (owner !== requested) {
       /** @type {RecoverableError} */
       const error = new Error(
-        `The rendered-sheet folder is associated with another project at ${data.albumFile}. Preserve its files and ` +
-          'choose a separate print-sheet folder for this project.',
+        `The rendered-sheet folder is associated with another project at ${data.albumFile}. ` +
+          'Preserve its files and choose a separate print-sheet folder for this project.',
       )
       error.code = 'OUTPUT_OWNED_BY_OTHER'
       throw error

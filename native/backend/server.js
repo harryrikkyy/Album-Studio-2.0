@@ -66,8 +66,8 @@ function failureReply(error, { request, id, invoked, completed }) {
     error.message = `unknown method \`${request.method.slice(0, 1024)}\``
   if (completed && ['CONTRACT_INVALID', ...REFUSED_WHOLE].includes(error.code)) {
     error.message =
-      'The operation completed, but its reply did not match the supported format. Reopen the album to verify its ' +
-      `state before retrying. ${error.message}`
+      'The operation completed, but its reply did not match the supported format. ' +
+      `Reopen the album to verify its state before retrying. ${error.message}`
     error.retryable = false
   }
   // Errors before dispatch cannot report a completed operation. Errors thrown by the

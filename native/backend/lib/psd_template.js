@@ -320,13 +320,13 @@ function decodeLayers(ag, metadata, cmyk) {
 function assertFramesSupported(cmyk, outline, frames) {
   if (cmyk && frames.length)
     throw new Error(
-      'CMYK template frame masks cannot yet be verified. Convert and save the template as RGB before using ' +
-        'it for album proofs.',
+      'CMYK template frame masks cannot yet be verified. ' +
+        'Convert and save the template as RGB before using it for album proofs.',
     )
   if (outline.bitsPerChannel !== 8 && frames.length)
     throw new Error(
-      'High-depth template frame masks cannot yet be verified. Convert and save the template as 8-bit RGB before ' +
-        'using it for album proofs.',
+      'High-depth template frame masks cannot yet be verified. ' +
+        'Convert and save the template as 8-bit RGB before using it for album proofs.',
     )
 }
 

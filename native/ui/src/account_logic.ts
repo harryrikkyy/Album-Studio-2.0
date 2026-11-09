@@ -47,8 +47,8 @@ export function explainBlocked(a: Account): Explanation {
       return {
         title: 'This licence is in use on another computer',
         text:
-          `The licence for ${who} is tied to ${a.machineName ? `“${a.machineName}”` : 'another computer'}. Ask ` +
-          'Creative Hubb to move it to this Mac.',
+          `The licence for ${who} is tied to ${a.machineName ? `“${a.machineName}”` : 'another computer'}. ` +
+          'Ask Creative Hubb to move it to this Mac.',
         retry: true,
       }
     case 'wrong_account':
@@ -61,8 +61,8 @@ export function explainBlocked(a: Account): Explanation {
       return {
         title: 'Album Studio couldn’t confirm this computer',
         text:
-          'Connect to the internet and choose Check again. If it still fails, contact Creative Hubb to confirm ' +
-          'this Mac’s activation.',
+          'Connect to the internet and choose Check again. ' +
+          'If it still fails, contact Creative Hubb to confirm this Mac’s activation.',
         retry: true,
       }
     case 'no_internet':
@@ -85,8 +85,8 @@ export function expiryNote(daysLeft: number | undefined): string | null {
   if (daysLeft === undefined || daysLeft > 7) return null
   if (daysLeft <= 0) return 'Your subscription ends today. Contact Creative Hubb to renew it.'
   return (
-    `Your subscription ends in ${daysLeft === 1 ? '1 day' : `${daysLeft} days`}. Contact ` +
-    'Creative Hubb to renew it.'
+    `Your subscription ends in ${daysLeft === 1 ? '1 day' : `${daysLeft} days`}. ` +
+    'Contact Creative Hubb to renew it.'
   )
 }
 
