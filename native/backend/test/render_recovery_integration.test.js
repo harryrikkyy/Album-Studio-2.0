@@ -173,7 +173,7 @@ test('ordinary album reopening restores a missing cache before reading sheet own
   assert.equal(sha(fs.readFileSync(f.cache)), sha(f.oldCache))
 })
 
-test('an album opens while its print drive is away, and recovers its interrupted render once it is back', async (t) => {
+test('an album opens without its print drive and recovers its interrupted render once the drive is back', async (t) => {
   const f = await fixture(t, { drive: true }),
     drive = path.dirname(f.output),
     unplugged = `${drive} (unplugged)`

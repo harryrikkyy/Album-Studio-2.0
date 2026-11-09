@@ -86,28 +86,31 @@ async function interrupt(f, point) {
 }
 for (const canonical of [false, true])
   for (const point of ['capture', 'commit'])
-    test(`admission recovers a ${canonical ? 'canonical' : 'numbered'} native save killed at ${point}`, async (t) => {
-      const f = fixture(t, canonical)
-      await interrupt(f, point)
-      await assert.rejects(readRenderCache(f.output), { code: 'PUBLICATION_RECOVERY_REQUIRED' })
-      const bytes = await withProjectLease(f.album, ({ lease }) =>
-        withProjectOutputs(lease, async () => {
-          await readRenderCache(f.output)
-          return fs.readFileSync(f.target)
-        }),
-      )
-      assert.deepEqual(bytes, point === 'commit' ? f.after : f.before)
-      const metadata = path.join(f.folder, '.album-studio-publications'),
-        names = fs.readdirSync(metadata)
-      assert.equal(
-        names.some((n) => /^files-/.test(n)),
-        false,
-      )
-      const history = path.join(metadata, 'history'),
-        stage = path.join(history, fs.readdirSync(history)[0])
-      assert.deepEqual(fs.readFileSync(path.join(stage, 'old-0')), f.before)
-      assert.deepEqual(fs.readFileSync(path.join(stage, 'next-0')), f.after)
-    })
+    test(
+      `output admission recovers a ${canonical ? 'canonical' : 'numbered'} ` + `native save killed at ${point}`,
+      async (t) => {
+        const f = fixture(t, canonical)
+        await interrupt(f, point)
+        await assert.rejects(readRenderCache(f.output), { code: 'PUBLICATION_RECOVERY_REQUIRED' })
+        const bytes = await withProjectLease(f.album, ({ lease }) =>
+          withProjectOutputs(lease, async () => {
+            await readRenderCache(f.output)
+            return fs.readFileSync(f.target)
+          }),
+        )
+        assert.deepEqual(bytes, point === 'commit' ? f.after : f.before)
+        const metadata = path.join(f.folder, '.album-studio-publications'),
+          names = fs.readdirSync(metadata)
+        assert.equal(
+          names.some((n) => /^files-/.test(n)),
+          false,
+        )
+        const history = path.join(metadata, 'history'),
+          stage = path.join(history, fs.readdirSync(history)[0])
+        assert.deepEqual(fs.readFileSync(path.join(stage, 'old-0')), f.before)
+        assert.deepEqual(fs.readFileSync(path.join(stage, 'next-0')), f.after)
+      },
+    )
 test('native save admission refuses an interrupted render before trusting its sheet', async (t) => {
   const f = fixture(t, true),
     render = require.resolve('../lib/render_transaction'),

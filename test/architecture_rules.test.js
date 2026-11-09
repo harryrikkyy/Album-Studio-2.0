@@ -112,7 +112,7 @@ test('the miniature repository passes as it stands', async (t) => {
   assert.deepEqual(result.contracts.uiCalls, ['alpha'])
 })
 
-test('protocol names: literals, bracketed, as and satisfies; no argument or a holed template is dynamic', async (t) => {
+test('protocol names: literals, bracketed, as, satisfies; no argument or a template with ${} is dynamic', async (t) => {
   assert.deepEqual(await protocol(t, "rpc('alpha')\n"), calls(['alpha']))
   assert.deepEqual(await protocol(t, 'rpc(`alpha`)\n'), calls(['alpha']))
   assert.deepEqual(await protocol(t, "rpc(('alpha'))\n"), calls(['alpha']))

@@ -111,22 +111,26 @@ test('a tagged CMYK PSD matches an independent direct-ink TIFF oracle', async ()
 for (const version of [1, 2])
   for (const depth of [8, 16])
     for (const compression of [0, 1, 2, 3]) {
-      test(`CMYK ${version === 1 ? 'PSD' : 'PSB'} ${depth}-bit compression ${compression} keeps its inks`, async () => {
-        const profile = await f.icc('cmyk'),
-          input = path.join(tmpdir(), 'native.psd'),
-          maximum = depth === 8 ? 255 : 65535
-        const values = depth === 8 ? Buffer.alloc(f.W * f.H * 4) : new Uint16Array(f.W * f.H * 4)
-        for (let i = 0; i < f.W * f.H; i++)
-          values.set(
-            (i % f.W < f.W / 2 ? [0.15, 0.45, 0.7, 0.08] : [0.65, 0.2, 0.1, 0.3]).map((v) => Math.round(v * maximum)),
-            i * 4,
-          )
-        f.rawPsd(input, { depth, mode: 4, values, profile, version, compression })
-        const decoded = decodeCmykComposite(fs.readFileSync(input))
-        if (depth === 8) assert.deepEqual(decoded.data, values)
-        else for (let i = 0; i < values.length; i++) assert.equal(decoded.data.readUInt16LE(i * 2), values[i])
-        await compare(input, await oracle(f.taggedCmykTiff(values, profile, { depth })))
-      })
+      test(
+        `native CMYK ${version === 1 ? 'PSD' : 'PSB'} ${depth}-bit compression ${compression} ` +
+          'preserves ink samples and colour',
+        async () => {
+          const profile = await f.icc('cmyk'),
+            input = path.join(tmpdir(), 'native.psd'),
+            maximum = depth === 8 ? 255 : 65535
+          const values = depth === 8 ? Buffer.alloc(f.W * f.H * 4) : new Uint16Array(f.W * f.H * 4)
+          for (let i = 0; i < f.W * f.H; i++)
+            values.set(
+              (i % f.W < f.W / 2 ? [0.15, 0.45, 0.7, 0.08] : [0.65, 0.2, 0.1, 0.3]).map((v) => Math.round(v * maximum)),
+              i * 4,
+            )
+          f.rawPsd(input, { depth, mode: 4, values, profile, version, compression })
+          const decoded = decodeCmykComposite(fs.readFileSync(input))
+          if (depth === 8) assert.deepEqual(decoded.data, values)
+          else for (let i = 0; i < values.length; i++) assert.equal(decoded.data.readUInt16LE(i * 2), values[i])
+          await compare(input, await oracle(f.taggedCmykTiff(values, profile, { depth })))
+        },
+      )
     }
 
 for (const depth of [8, 16]) {

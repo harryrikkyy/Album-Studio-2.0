@@ -297,7 +297,7 @@ test('a module no entry point reaches is reported; type declarations and issuer-
   }
 })
 
-test('tool scripts are entries; type-only and multi-step issuer imports count; a lost entry is reported', async (t) => {
+test('tool scripts are entries; type-only, multi-step issuer imports count; a missing entry is reported', async (t) => {
   const f = await fixture(t)
   f.policy.reachability = {
     entries: ['native/backend/server.js', 'native/ui/src/main.ts', 'server/index.js', 'server/keygen.js'],
