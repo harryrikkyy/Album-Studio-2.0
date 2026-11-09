@@ -313,13 +313,20 @@
     const strokeAttr = strokeW > 0 ? ` stroke="${stroke}" stroke-width="${r3(strokeW)}"` : ''
 
     if (L.type === 'ellipse') {
-      return `<ellipse cx="${r3(x + w / 2)}" cy="${r3(y + h / 2)}" rx="${r3(w / 2)}" ry="${r3(h / 2)}" fill="${fill}"${strokeAttr}/>`
+      return (
+        `<ellipse cx="${r3(x + w / 2)}" cy="${r3(y + h / 2)}" rx="${r3(w / 2)}" ry="${r3(h / 2)}" ` +
+        `fill="${fill}"${strokeAttr}/>`
+      )
     }
     if (L.type === 'line') {
       // A line uses the box diagonal's midline: left-center to right-center,
       // so rotation (applied by the caller) gives any angle.
       const cy = y + h / 2
-      return `<line x1="${r3(x)}" y1="${r3(cy)}" x2="${r3(x + w)}" y2="${r3(cy)}" stroke="${strokeW > 0 ? stroke : safeColor(L.fill, '#000000')}" stroke-width="${r3(strokeW > 0 ? strokeW : 0.004 * H)}" stroke-linecap="round"/>`
+      return (
+        `<line x1="${r3(x)}" y1="${r3(cy)}" x2="${r3(x + w)}" y2="${r3(cy)}" ` +
+        `stroke="${strokeW > 0 ? stroke : safeColor(L.fill, '#000000')}" ` +
+        `stroke-width="${r3(strokeW > 0 ? strokeW : 0.004 * H)}" stroke-linecap="round"/>`
+      )
     }
     const rad = num(L.radius, 0, 1, 0) * H
     const radAttr = rad > 0 ? ` rx="${r3(rad)}" ry="${r3(rad)}"` : ''
@@ -387,7 +394,10 @@
         `</filter></defs>`
       : ''
 
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${defs}${body}</svg>`
+    return (
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ` +
+      `${H}">${defs}${body}</svg>`
+    )
   }
 
   /**

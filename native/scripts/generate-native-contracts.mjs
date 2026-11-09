@@ -66,7 +66,10 @@ function checkUniqueItems(node) {
   )
     throw Error('Native uniqueItems supports primitive item policies only.')
 }
-/** A node's own nodes, in the order they are checked, one at a time, so a fault deeper in comes out before a later one. */
+/**
+ * A node's own nodes, in the order they are checked, one at a time,
+ * so a fault deeper in comes out before a later one.
+ */
 function* nativeChildren(node) {
   for (const key of ['items', 'additionalProperties', 'propertyNames']) if (node[key] !== undefined) yield node[key]
   yield* Object.values(node.properties || {})

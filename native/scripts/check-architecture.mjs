@@ -395,7 +395,8 @@ function edgeViolation(scan, file, reference, edge) {
   else if (edge.target && (edge.target.startsWith('../') || !toLayer || !fromLayer?.allows.includes(toLayer.name)))
     add(
       'FORBIDDEN_LAYER',
-      `${fromLayer?.name || 'unclassified'} must not import ${toLayer?.name || 'outside the configured source layers'}.`,
+      `${fromLayer?.name || 'unclassified'} must not import ` +
+        `${toLayer?.name || 'outside the configured source layers'}.`,
       { file, target: edge.target },
     )
   else if (!edge.target && forbiddenPackage(policy, reference.spec, fromLayer))
@@ -708,7 +709,8 @@ function checkContracts(scan) {
       schemaSha256: hash(schemaBytes),
       limitations: [
         'Registry/reference/callsite parity does not prove validator semantics or migration correctness.',
-        'Rust shell inventory is source-only; opaque serde_json::Value is not a typed Rust DTO or an executed native bridge test.',
+        'Rust shell inventory is source-only; opaque serde_json::Value is not a typed Rust DTO or an ' +
+          'executed native bridge test.',
       ],
     }
   } catch (error) {
@@ -722,7 +724,8 @@ function checkCycles({ policy, nodes, edges, add }) {
     for (const files of circular)
       add(
         'DEPENDENCY_CYCLE',
-        'A dependency cycle crosses module ownership; extract a shared lower-level invariant or explicitly review a policy exception.',
+        'A dependency cycle crosses module ownership; extract a shared lower-level invariant or explicitly ' +
+          'review a policy exception.',
         { files },
       )
   return circular
@@ -765,7 +768,8 @@ export function checkArchitecture(
     violations,
     limitations: [
       'Static source and literal call graph only; dynamic dependencies fail closed.',
-      'Behavioural contracts, compatibility migrations, native execution and complete CI remain separate required evidence.',
+      'Behavioural contracts, compatibility migrations, native execution and complete CI remain ' +
+        'separate required evidence.',
     ],
   }
 }

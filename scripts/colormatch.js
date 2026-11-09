@@ -164,7 +164,8 @@ function pixelStats(ref, cand, threshold) {
 
 const overallOf = (mae) => (mae[0] + mae[1] + mae[2]) / 3
 const describe = (info) =>
-  `${info.width}×${info.height}  space=${info.space}  icc=${info.hasProfile ? 'embedded' : 'none'}  ${info.density || '?'}dpi`
+  `${info.width}×${info.height}  space=${info.space}  icc=${info.hasProfile ? 'embedded' : 'none'}  ` +
+  `${info.density || '?'}dpi`
 
 function printReport(refInfo, candInfo, size, stats, threshold, blurMae) {
   const fmt = (a) => a.map((v) => v.toFixed(2)).join(' / ')
@@ -198,7 +199,8 @@ function printDiagnosis(refInfo, candInfo, maxSignedBias) {
   }
   if (maxSignedBias > 4) {
     console.log(
-      `⚠ systematic colour shift detected (≈${maxSignedBias.toFixed(1)} on one channel). This is a profile/gamma mismatch, not noise — fixable by aligning colour management.`,
+      `⚠ systematic colour shift detected (≈${maxSignedBias.toFixed(1)} on one channel). This is a profile/gamma ` +
+        'mismatch, not noise — fixable by aligning colour management.',
     )
   }
 }
@@ -216,7 +218,9 @@ function verdictOf(overallMAE, maxSignedBias, blurMae) {
   if (overallMAE < 4 && colorAligned) return { verdict: '✅ STRONG MATCH — preview is faithful to the final.', code: 0 }
   if (colorAligned && !structural) {
     return {
-      verdict: `🟢 MATCH — colour + layout align; residual (MAE ${overallMAE.toFixed(1)}, blur ${blurMae.toFixed(1)}) is resolution/edge detail, harmless for a preview.`,
+      verdict:
+        `🟢 MATCH — colour + layout align; residual (MAE ${overallMAE.toFixed(1)}, blur ${blurMae.toFixed(1)}) is ` +
+        'resolution/edge detail, harmless for a preview.',
       code: 0,
     }
   }

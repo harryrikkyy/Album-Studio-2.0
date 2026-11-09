@@ -41,7 +41,10 @@ function git(args, engine, extra = {}) {
 
 const isHash = (value, length) => typeof value === 'string' && new RegExp(`^[a-f0-9]{${length}}$`).test(value)
 
-/** Whether the pin's fixed fields hold what they must: schema 1, four hashes, a toolchain, a date and plain features. */
+/**
+ * Whether the pin's fixed fields hold what they must: schema 1, four hashes, a toolchain,
+ * a date and plain features.
+ */
 function pinFieldsValid(pin) {
   return (
     pin.schema === 1 &&
@@ -106,7 +109,8 @@ export function validateEngine({ engine = DEFAULT_ENGINE, manifest = DEFAULT_PIN
   const head = git(['rev-parse', 'HEAD'], engine)
   if (head !== pin.commit)
     throw new Error(
-      `Engine revision drift: expected ${pin.commit}, found ${head}. Existing checkout was preserved; move or back it up before running setup.`,
+      `Engine revision drift: expected ${pin.commit}, found ${head}. Existing checkout was preserved; move or back ` +
+        'it up before running setup.',
     )
   if (git(['status', '--porcelain=v1', '--untracked-files=no'], engine))
     throw new Error('Engine has tracked changes. Commit or preserve those changes; setup/build will not discard them.')
@@ -120,7 +124,8 @@ export function validateEngine({ engine = DEFAULT_ENGINE, manifest = DEFAULT_PIN
       const file = join(engine, 'apps/album-studio/src/contracts', name)
       if (!existsSync(file) || !readFileSync(file).equals(Buffer.from(expected)))
         throw new Error(
-          `Native canonical contract drift: ${name}. Regenerate and review a new engine pin; the current checkout was preserved.`,
+          `Native canonical contract drift: ${name}. Regenerate and review a new engine pin; the current ` +
+            'checkout was preserved.',
         )
     }
   }
@@ -195,7 +200,8 @@ export function validateToolchain(pin) {
   const cargo = command('cargo', ['--version'])
   if (!rustc.startsWith(`rustc ${pin.rustToolchain} `) || !cargo.startsWith(`cargo ${pin.rustToolchain} `)) {
     throw new Error(
-      `Build needs Rust/Cargo ${pin.rustToolchain}. Install that toolchain and put it on PATH; existing builds were preserved.`,
+      `Build needs Rust/Cargo ${pin.rustToolchain}. Install that toolchain and put it on PATH; existing ` +
+        'builds were preserved.',
     )
   }
   return { rustc, cargo }
@@ -218,7 +224,8 @@ export function buildEngine({ engine = DEFAULT_ENGINE, manifest = DEFAULT_PIN, t
   command('cargo', args, { cwd: engine, env, stdio: 'inherit', timeout: 60 * 60 * 1000 })
   if (sha256(manifest) !== pinDigest)
     throw new Error(
-      'The engine pin changed during compilation. Outputs were preserved but are not verified; rebuild from a stable pin.',
+      'The engine pin changed during compilation. Outputs were preserved but are not verified; ' +
+        'rebuild from a stable pin.',
     )
   validateEngine({ engine, manifest })
   const rename = buildRenameHelper(target)
