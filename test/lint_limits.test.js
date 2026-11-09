@@ -1,8 +1,8 @@
 'use strict'
 // Pins the readability limits as the gate applies them (phase 4c): `npm run lint` runs ESLint over every linted
 // folder with no warnings allowed, and ESLint makes a line over 120 characters and a function above complexity 20
-// errors in every area, except the generated contract types. The only findings left on record are the interface
-// functions phase 5 splits, and no source file switches either rule off.
+// errors in every file it lints, except the generated contract types. The only findings, with every directive set
+// aside, are the interface functions on record for phase 5.
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -41,6 +41,20 @@ const AREAS = [
 const MAX_LEN = [2, { code: 120, tabWidth: 2 }]
 const COMPLEXITY = [2, 20]
 const GENERATED = 'native/contracts/types.ts'
+// The interface functions above complexity 20 on record, for phase 5, when the limits became errors (8c86380):
+// a file's count may only fall, and no file may join.
+const RECORDED = {
+  'native/ui/src/main.tsx': 2,
+  'native/ui/src/places/Deliver.tsx': 3,
+  'native/ui/src/places/albums/NewAlbum.tsx': 1,
+  'native/ui/src/places/plan/Pool.tsx': 1,
+  'native/ui/src/places/plan/SpreadView.tsx': 2,
+  'native/ui/src/places/plan/TemplateBrowser.tsx': 1,
+  'native/ui/src/places/tools/BestPicks.tsx': 1,
+  'native/ui/src/places/tools/LabNaming.tsx': 1,
+  'native/ui/src/plan_logic.ts': 1,
+  'native/ui/src/render.ts': 1,
+}
 // Paths the configuration ignores outright: none holds a tracked JavaScript or TypeScript file.
 const IGNORED = /(^|\/)dist\/|^bench\/fixture\/|^native\/photocraft\//
 
@@ -106,25 +120,33 @@ test('a function of complexity 21 fails and one of 20 passes, in JavaScript and 
   }
 })
 
-test('the only findings on record are the interface functions above complexity 20, for phase 5', () => {
+test('every finding of either limit, directives aside, is on record, and the record only shrinks', async () => {
+  // Inline configuration is off, so no directive of any form (a blanket disable, a bare -next-line or -line, a rule
+  // list wrapped onto another line) can hide a finding.
+  const limits = ({ ruleId }) => ruleId === 'max-len' || ruleId === 'complexity'
+  const strict = new ESLint({ cwd: ROOT, allowInlineConfig: false, ruleFilter: limits })
+  const found = {}
+  for (const result of await strict.lintFiles(['eslint.config.mjs', ...FOLDERS])) {
+    const file = path.relative(ROOT, result.filePath).split(path.sep).join('/')
+    assert.deepEqual(
+      result.messages.filter((message) => message.fatal),
+      [],
+      file,
+    )
+    for (const { ruleId } of result.messages) {
+      found[file] ??= {}
+      found[file][ruleId] = (found[file][ruleId] ?? 0) + 1
+    }
+  }
   const suppressions = JSON.parse(fs.readFileSync(path.join(ROOT, 'eslint-suppressions.json'), 'utf8'))
-  const complex = Object.entries(suppressions).filter(([, rules]) => rules.complexity)
-  assert.ok(complex.length > 0)
-  for (const [file] of complex) assert.match(file, /^native\/ui\/src\/.+\.tsx?$/)
-  assert.ok(complex.reduce((total, [, rules]) => total + rules.complexity.count, 0) <= 14)
-  for (const [file, rules] of Object.entries(suppressions)) assert.equal(rules['max-len'], undefined, file)
-})
-
-test('no source file switches either limit off', () => {
-  const files = execFileSync('git', ['ls-files', '-z', ...FOLDERS], { cwd: ROOT, encoding: 'utf8' })
-    .split('\0')
-    .filter((file) => /\.(c|m)?(j|t)sx?$/.test(file))
-  // `// eslint-disable… max-len`, `/* eslint-disable complexity */`, `/* eslint max-len: 'off' */` and the like.
-  const directive = /(\/\/|\/\*)\s*eslint(-disable(-next-line|-line)?|-enable)?\s[^\n]*\b(max-len|complexity)\b/
-  const self = path.relative(ROOT, __filename)
-  const found = files.filter((file) => file !== self && directive.test(fs.readFileSync(path.join(ROOT, file), 'utf8')))
-  assert.deepEqual(found, [])
-  assert.ok(directive.test('// eslint-disable-next-line max-len') && directive.test('/* eslint complexity: 0 */'))
+  const recorded = {}
+  for (const [file, rules] of Object.entries(suppressions))
+    for (const rule of ['max-len', 'complexity']) if (rules[rule]) (recorded[file] ??= {})[rule] = rules[rule].count
+  assert.deepEqual(found, recorded)
+  for (const [file, rules] of Object.entries(recorded)) {
+    assert.deepEqual(Object.keys(rules), ['complexity'], file)
+    assert.ok(rules.complexity <= (RECORDED[file] ?? 0), `${file}: ${rules.complexity} recorded`)
+  }
 })
 
 test('npm run lint is ESLint over every linted folder, with no warnings allowed', () => {
