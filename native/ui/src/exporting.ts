@@ -63,7 +63,10 @@ export function setExportKinds(patch: Partial<{ jpegs: boolean; pdf: boolean }>)
 }
 
 let planRequest = 0
-/** Deliver opening, a finished render and a new setting can all ask at once, and each check takes seconds: they share one. */
+/**
+ * Deliver opening, a finished render and a new setting can all ask at once, and each check takes seconds:
+ * they share one.
+ */
 export function loadExportPlan() {
   const request = ++planRequest
   exportPlanSig.value = null
@@ -166,7 +169,8 @@ onEvent('export.finished', (d) => {
   const issues = [...new Set([...j.issues, ...jobIssues(f), ...(f.pdf?.error ? [f.pdf.error] : [])])]
   toast(
     f.failed || issues.length ? 'error' : 'ok',
-    `${f.cancelled ? 'Export stopped' : 'Export finished'}: ${parts.join(', ') || 'nothing to do'}${issues.length ? ` · ${issues.join(' ')}` : ''}`,
+    `${f.cancelled ? 'Export stopped' : 'Export finished'}: ` +
+      `${parts.join(', ') || 'nothing to do'}${issues.length ? ` · ${issues.join(' ')}` : ''}`,
     issues.length ? 15000 : 9000,
   )
   void loadExportPlan()

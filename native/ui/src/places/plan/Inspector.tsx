@@ -304,7 +304,10 @@ export function Inspector() {
             {photos.map((p, i) => (
               <li
                 key={p.id}
-                class={`${hoveredPhoto.value === p.id ? 'is-hovered' : ''} ${sel === p.id ? 'is-selected' : ''} ${overRow === p.id ? 'is-over' : ''}`}
+                class={
+                  `${hoveredPhoto.value === p.id ? 'is-hovered' : ''} ${sel === p.id ? 'is-selected' : ''} ` +
+                  `${overRow === p.id ? 'is-over' : ''}`
+                }
                 draggable
                 onDragStart={(e) => startDrag(e, { kind: 'photos', ids: [p.id], from: { n: s.n } })}
                 onDragEnd={() => {

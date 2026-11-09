@@ -151,7 +151,10 @@ export function SpreadView({ s }: { s: Spread }) {
       {img ? (
         <div
           ref={spreadEl}
-          class={`spread ${over === 'spread' ? 'is-drop' : ''} ${pending ? 'is-pending' : ''} ${adjustFrame ? 'is-adjusting' : ''}`}
+          class={
+            `spread ${over === 'spread' ? 'is-drop' : ''} ${pending ? 'is-pending' : ''} ` +
+            `${adjustFrame ? 'is-adjusting' : ''}`
+          }
           style={{ '--ar': ar }}
         >
           <img class="spread__img" src={img} alt={`Spread ${s.n}`} decoding="async" draggable={false} />
@@ -161,7 +164,12 @@ export function SpreadView({ s }: { s: Spread }) {
             return (
               <div
                 key={f.z}
-                class={`frame-hit ${f.photoId ? '' : 'is-empty'} ${sel && sel === f.photoId ? 'is-selected' : ''} ${hoveredPhoto.value && hoveredPhoto.value === f.photoId ? 'is-hovered' : ''} ${over === f.z ? 'is-over' : ''} ${drag?.kind === 'photos' && drag.from?.n === s.n && drag.ids[0] === f.photoId ? 'is-source' : ''}`}
+                class={
+                  `frame-hit ${f.photoId ? '' : 'is-empty'} ${sel && sel === f.photoId ? 'is-selected' : ''} ` +
+                  `${hoveredPhoto.value && hoveredPhoto.value === f.photoId ? 'is-hovered' : ''} ` +
+                  `${over === f.z ? 'is-over' : ''} ` +
+                  `${drag?.kind === 'photos' && drag.from?.n === s.n && drag.ids[0] === f.photoId ? 'is-source' : ''}`
+                }
                 style={{ left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` }}
                 title={
                   photo

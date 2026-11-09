@@ -121,7 +121,10 @@ function PoolTile({
         flexBasis: `calc(var(--row) * ${ar.toFixed(3)})`,
         maxWidth: `calc(var(--row) * ${(ar * 1.6).toFixed(3)})`,
       }}
-      class={`tile ${used ? 'is-used' : ''} ${onCurrent ? 'is-current' : ''} ${selected ? 'is-selected' : ''} ${hoveredPhoto.value === p.id ? 'is-hovered' : ''}`}
+      class={
+        `tile ${used ? 'is-used' : ''} ${onCurrent ? 'is-current' : ''} ${selected ? 'is-selected' : ''} ` +
+        `${hoveredPhoto.value === p.id ? 'is-hovered' : ''}`
+      }
       role="option"
       aria-selected={selected}
       aria-label={`${p.base}${used ? ` · on spread ${p.usedOn.join(', ')}` : ' · unused'}`}

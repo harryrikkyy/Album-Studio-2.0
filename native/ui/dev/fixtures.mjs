@@ -113,16 +113,21 @@ createServer(async (req, res) => {
         else if (method === 'album.open') result = fixture.album;
         else if (method === 'album.recent') {
           if (fixture.scenario === 'offline') error = 'The album drive is disconnected. Reconnect it and try Refresh.';
-          else result = fixture.scenario === 'empty' ? [] : [{...fixture.examples[method][1][0],name:fixture.album.name,photos:fixture.album.stats.photos,spreads:3}];
+          else result = fixture.scenario === 'empty' ? [] : [{...fixture.examples[method][1][0],name:fixture.album.name,
+            photos:fixture.album.stats.photos,spreads:3}];
         }
-        else if (method === 'storage.usage' && fixture.scenario === 'storage-error' && storageRequests++ === 0) error = 'Storage could not be measured. Reconnect the drive and try again.';
+        else if (method === 'storage.usage' && fixture.scenario === 'storage-error'
+          && storageRequests++ === 0) error = 'Storage could not be measured. Reconnect the drive and try again.';
         else if (method === 'storage.usage') {
           result = structuredClone(fixture.storage);
-          if (fixture.scenario === 'retention-refresh' && storageRequests++ > 0) result.retention.stages = result.retention.limits.maxHistoryStages;
+          if (fixture.scenario === 'retention-refresh'
+            && storageRequests++ > 0) result.retention.stages = result.retention.limits.maxHistoryStages;
         }
-        else if (method === 'render.plan') result = {...fixture.examples[method][1],spreads:fixture.album.spreads.map(s=>({n:s.n,id:s.id,state:'missing'}))};
+        else if (method === 'render.plan') result = {...fixture.examples[method][1],
+          spreads:fixture.album.spreads.map(s=>({n:s.n,id:s.id,state:'missing'}))};
         else if (method === 'spread.layout') result = {...fixture.examples[method][1], n:params.n, frames:[]};
-        else if (['library.collections','library.templates','folders.inspect','templates.inspect','templates.list','storage.usage','export.plan'].includes(method)) result = fixture.examples[method]?.[1];
+        else if (['library.collections','library.templates','folders.inspect','templates.inspect','templates.list',
+          'storage.usage','export.plan'].includes(method)) result = fixture.examples[method]?.[1];
         else if (method === 'shell.log') { console.info('[fixture]',params.kind,params.message); result = null; }
         else error = 'This synthetic UI preview cannot run '+method+'. No files were changed.';
         setTimeout(()=>window.__asReply?.({id,ok:!error,...(error?{error,code:'FIXTURE_ONLY'}:{result})}),80);
@@ -132,7 +137,8 @@ createServer(async (req, res) => {
       .replace("script-src 'self' as:", "script-src 'self' as: 'unsafe-inline'")
       .replace(
         '<div id="app">',
-        '<aside style="height:24px;background:#18364a;color:#fff;text-align:center;font:12px/24px system-ui">UI test fixture · Synthetic album · No files are written</aside><div id="app" style="height:calc(100% - 24px)">',
+        '<aside style="height:24px;background:#18364a;color:#fff;text-align:center;font:12px/24px system-ui">UI test ' +
+          'fixture · Synthetic album · No files are written</aside><div id="app" style="height:calc(100% - 24px)">',
       )
       .replace('<script src="dist/app.js">', `<script>${shim}</script><script src="dist/main.js">`)
       .replace('dist/app.css', 'dist/main.css')
@@ -145,7 +151,9 @@ createServer(async (req, res) => {
   if (/^\/fixture\/sample\/[0-5]\.svg$/.test(url.pathname)) {
     return send(
       'image/svg+xml',
-      '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><rect width="600" height="400" fill="#92715d"/><circle cx="180" cy="160" r="90" fill="#d8bc95"/><circle cx="400" cy="190" r="130" fill="#6c7d68"/><path d="M0 400L300 210 600 400" fill="#4b5751"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400"><rect width="600" ' +
+        'height="400" fill="#92715d"/><circle cx="180" cy="160" r="90" fill="#d8bc95"/><circle cx="400" cy="190" ' +
+        'r="130" fill="#6c7d68"/><path d="M0 400L300 210 600 400" fill="#4b5751"/></svg>',
     )
   }
   res.writeHead(404).end()

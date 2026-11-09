@@ -363,7 +363,10 @@ export function LabNaming() {
                   <li key={t.path}>
                     <button
                       type="button"
-                      class={`lab-tile ${selected === t.path ? 'is-selected' : ''} ${dragFrom === t.path ? 'is-source' : ''}`}
+                      class={
+                        `lab-tile ${selected === t.path ? 'is-selected' : ''} ` +
+                        `${dragFrom === t.path ? 'is-source' : ''}`
+                      }
                       aria-pressed={selected === t.path}
                       draggable
                       onDragStart={(e) => {

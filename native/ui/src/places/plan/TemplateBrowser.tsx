@@ -61,7 +61,8 @@ export function TemplateBrowser() {
   const target = !s.photoIds.length ? `spread ${s.n}` : `a new spread after spread ${s.n}`
 
   return (
-    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape from any control inside closes the browser
+    // Escape from any control inside closes the browser.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
     <section
       class="tpl-browser"
       aria-label="Templates"
@@ -225,7 +226,11 @@ export function TemplateBrowser() {
                     if (forSelection) void placeWithTemplate(selIds, t.id, t.name)
                     else if (!current) void setTemplate(s.n, t.id)
                   }}
-                  title={`${t.name} · ${t.collection} · ${sizeWords(t)}${otherSize ? ' (not this album’s page size)' : ''}${forSelection ? `\nPut the selected photos on ${target} with this template` : ''}`}
+                  title={
+                    `${t.name} · ${t.collection} · ` +
+                    `${sizeWords(t)}${otherSize ? ' (not this album’s page size)' : ''}` +
+                    `${forSelection ? `\nPut the selected photos on ${target} with this template` : ''}`
+                  }
                 >
                   <span class="tpl-card__img">
                     {t.preview ? <img src={fileUrl(t.preview)} alt="" loading="lazy" decoding="async" /> : null}

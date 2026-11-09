@@ -185,8 +185,10 @@ export function AlbumSettingsDialog() {
           {removedPlaced ? (
             <p class="fit fit--warn">
               <TriangleAlert size={13} />
+              {/* prettier-ignore */}
               <span>
-                {plural(removedPlaced, 'placed photo')} come{removedPlaced === 1 ? 's' : ''} from a folder you took out.{' '}
+                {plural(removedPlaced, 'placed photo')} come{removedPlaced === 1 ? 's' : ''} from a folder you
+                took out.{' '}
                 {removedPlaced === 1 ? 'It stays' : 'They stay'} on{' '}
                 {removedPlaced === 1 ? 'its spread' : 'their spreads'} as missing until replaced.
               </span>

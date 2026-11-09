@@ -112,7 +112,8 @@ window.ipc = {
     fetch('/rpc', { method: 'POST', body: text })
       .then((r) => r.json())
       .then((reply) => window.__asReply && window.__asReply(reply))
-      .catch((e) => { const m = JSON.parse(text); window.__asReply && window.__asReply({ id: m.id, ok: false, error: String(e) }) })
+      .catch((e) => { const m = JSON.parse(text); window.__asReply && window.__asReply({ id: m.id, ok: false,
+        error: String(e) }) })
   },
 }
 new EventSource('/events').onmessage = (e) => window.__asEvent && window.__asEvent(JSON.parse(e.data))

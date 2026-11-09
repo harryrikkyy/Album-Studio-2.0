@@ -206,7 +206,8 @@ onEvent('render.finished', (d) => {
   const issues = jobIssues(f)
   toast(
     f.failed || issues.length ? 'error' : 'ok',
-    `${verb}: ${parts.join(', ') || 'nothing to do'} · ${duration(f.ms)}${issues.length ? ` · ${issues.join(' ')}` : ''}`,
+    `${verb}: ${parts.join(', ') || 'nothing to do'} · ` +
+      `${duration(f.ms)}${issues.length ? ` · ${issues.join(' ')}` : ''}`,
     issues.length ? 15000 : 9000,
   )
   // Pick up the new sheets and previews, then open the spread waiting for the editor.

@@ -8,7 +8,8 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 
 export function ownsNavigationKeys(target: EventTarget | null): boolean {
   return !!(target as HTMLElement | null)?.closest?.(
-    'button, a, input, textarea, select, summary, [contenteditable="true"], [role="option"], [role="radio"], [role="menuitem"], [role="slider"]',
+    'button, a, input, textarea, select, summary, [contenteditable="true"], [role="option"], [role="radio"], ' +
+      '[role="menuitem"], [role="slider"]',
   )
 }
 

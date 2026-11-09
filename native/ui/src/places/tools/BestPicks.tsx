@@ -94,7 +94,9 @@ export function BestPicks() {
       )
       toast(
         'ok',
-        `${plural(r.copied, 'file')} copied to ${r.folders.length === 1 ? shortPath(r.folders[0]!.dest, 2) : `${r.folders.length} _Selected folders`}${r.skipped ? ` (${r.skipped} already there)` : ''}.`,
+        `${plural(r.copied, 'file')} copied to ` +
+          `${r.folders.length === 1 ? shortPath(r.folders[0]!.dest, 2) : `${r.folders.length} _Selected folders`}` +
+          `${r.skipped ? ` (${r.skipped} already there)` : ''}.`,
         8000,
       )
     } catch (e) {
@@ -167,7 +169,8 @@ export function BestPicks() {
           </div>
           <p class="job__line">
             {progress
-              ? `${progress.stage === 'thumbs' ? 'Making thumbnails' : 'Scoring'} · ${progress.folder} · ${progress.done} of ${progress.total}`
+              ? `${progress.stage === 'thumbs' ? 'Making thumbnails' : 'Scoring'} · ${progress.folder} · ` +
+                `${progress.done} of ${progress.total}`
               : 'Starting…'}
           </p>
         </div>
@@ -288,7 +291,10 @@ export function BestPicks() {
                     type="button"
                     class={`picks-tile ${reason ? 'is-dropped' : ''} ${yours.has(pickKey(p)) ? 'is-yours' : ''}`}
                     onClick={() => toggle(p)}
-                    title={`${p.base} · sharpness ${p.sharpness} · exposure ${p.exposure.toFixed(2)}\n${reason ? 'Click to keep it' : 'Click to drop it'}`}
+                    title={
+                      `${p.base} · sharpness ${p.sharpness} · exposure ${p.exposure.toFixed(2)}\n` +
+                      `${reason ? 'Click to keep it' : 'Click to drop it'}`
+                    }
                   >
                     <img src={fileUrl(p.thumb)} alt={p.base} loading="lazy" decoding="async" />
                     {reason ? <span class="picks-tile__why">{REASON[reason]}</span> : null}

@@ -9,7 +9,8 @@ async function workflow() {
   const bundle = await build({
     stdin: {
       contents:
-        "export { loadExportPlan, exportPlanSig, exportSettings } from './src/exporting'; export { album } from './src/state'",
+        "export { loadExportPlan, exportPlanSig, exportSettings } from './src/exporting'; export { album " +
+        "} from './src/state'",
       resolveDir: fileURLToPath(new URL('..', import.meta.url)),
       loader: 'ts',
     },

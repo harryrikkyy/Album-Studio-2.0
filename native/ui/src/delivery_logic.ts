@@ -42,7 +42,8 @@ export function folderChangeNote(spreads: readonly { state: string; edited?: boo
   const one = rendered.length === 1
   const stay = one
     ? 'The sheet rendered here stays in this folder. Export locks until it’s rendered again in the new one.'
-    : `The ${rendered.length} sheets rendered here stay in this folder. Export locks until they’re rendered again in the new one.`
+    : `The ${rendered.length} sheets rendered here stay in this folder. Export locks until they’re rendered ` +
+      'again in the new one.'
   if (!edited) return stay
   return `${stay} Rendering again won’t bring back ${one ? 'its hand edits' : `the hand edits in ${edited} of them`}.`
 }

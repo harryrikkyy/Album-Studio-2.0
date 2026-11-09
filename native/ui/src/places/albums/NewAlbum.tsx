@@ -204,7 +204,8 @@ export function NewAlbumDialog() {
       if (r.thumbFailed)
         toast(
           'error',
-          `${plural(r.thumbFailed, 'photo')} couldn’t be read for a thumbnail and won’t show in the album (${r.thumbFailures[0]}).`,
+          `${plural(r.thumbFailed, 'photo')} couldn’t be read for a thumbnail and won’t show in the album ` +
+            `(${r.thumbFailures[0]}).`,
           12000,
         )
     } catch (err) {

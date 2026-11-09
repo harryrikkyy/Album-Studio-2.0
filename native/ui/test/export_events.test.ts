@@ -9,7 +9,8 @@ async function workflow() {
   const bundle = await build({
     stdin: {
       contents:
-        "export { exportJob } from './src/exporting'; export { toasts } from './src/state'; export { jobIssues } from './src/job_report'",
+        "export { exportJob } from './src/exporting'; export { toasts } from './src/state'; export { jobIssues } " +
+        "from './src/job_report'",
       resolveDir: fileURLToPath(new URL('..', import.meta.url)),
       loader: 'ts',
     },
@@ -36,7 +37,8 @@ async function workflow() {
     },
     state() {
       const encoded = vm.runInContext(
-        'JSON.stringify({job:module.exports.exportJob.value,toasts:module.exports.toasts.value,issues:module.exports.jobIssues(module.exports.exportJob.value?.finished ?? null)})',
+        'JSON.stringify({job:module.exports.exportJob.value,toasts:module.exports.toasts.value,' +
+          'issues:module.exports.jobIssues(module.exports.exportJob.value?.finished ?? null)})',
         context,
       )
       assert.equal(typeof encoded, 'string')

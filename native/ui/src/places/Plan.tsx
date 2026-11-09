@@ -228,7 +228,10 @@ function Strip() {
           <li key={s.n}>
             <button
               type="button"
-              class={`strip__item ${idx === i ? 'is-current' : ''} ${over === s.n && mode ? `is-${mode}` : ''} ${drag?.kind === 'spread' && drag.n === s.n ? 'is-source' : ''}`}
+              class={
+                `strip__item ${idx === i ? 'is-current' : ''} ${over === s.n && mode ? `is-${mode}` : ''} ` +
+                `${drag?.kind === 'spread' && drag.n === s.n ? 'is-source' : ''}`
+              }
               aria-current={idx === i ? 'true' : undefined}
               aria-label={`Spread ${s.n}, ${plural(s.photoIds.length, 'photo')}`}
               title={`Spread ${s.n} — drag to reorder; drop photos here to add them`}
@@ -299,7 +302,10 @@ function StatusDot({ s }: { s: Spread }) {
 export function Plan() {
   return (
     <div
-      class={`place place--plan ${inspectorOpen.value ? '' : 'no-inspector'} ${planView.value === 'photos' ? 'is-pool-open' : ''}`}
+      class={
+        `place place--plan ${inspectorOpen.value ? '' : 'no-inspector'} ` +
+        `${planView.value === 'photos' ? 'is-pool-open' : ''}`
+      }
     >
       <div class="plan__view-switch">
         <Segmented
