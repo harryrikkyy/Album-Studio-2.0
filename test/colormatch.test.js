@@ -19,7 +19,8 @@ const DIVERGENT =
   'verdict: 🔴 DIVERGENT — preview ≠ final today. Resolve colour management / layout before building on it.'
 const ICC = '⚠ one image has an embedded ICC profile and the other does not — a prime cause of the colour shift above.'
 const shifted = (n) =>
-  `⚠ systematic colour shift detected (≈${n} on one channel). This is a profile/gamma mismatch, not noise — fixable by aligning colour management.`
+  `⚠ systematic colour shift detected (≈${n} on one channel). This is a profile/gamma mismatch, not noise — fixable ` +
+  'by aligning colour management.'
 
 function folder(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'as-colormatch-'))
@@ -200,7 +201,8 @@ test('a ±6 checkerboard, which a blur collapses, is a match', async (t) => {
   assert.equal(status, 0)
   assert.deepEqual(measured, [
     ...report({ mae: '6.00', signed: '0.00', max: 6, blur: '0.05' }),
-    'verdict: 🟢 MATCH — colour + layout align; residual (MAE 6.0, blur 0.0) is resolution/edge detail, harmless for a preview.',
+    'verdict: 🟢 MATCH — colour + layout align; residual (MAE 6.0, blur 0.0) is resolution/edge detail, ' +
+      'harmless for a preview.',
   ])
 })
 
@@ -228,7 +230,8 @@ test('a blurred difference of exactly 6 is not yet structural: a match', async (
   assert.equal(status, 0)
   assert.deepEqual(measured, [
     ...report({ mae: '6.38', signed: '-0.19', rmse: '6.65', max: 9, blur: '6.00' }),
-    'verdict: 🟢 MATCH — colour + layout align; residual (MAE 6.4, blur 6.0) is resolution/edge detail, harmless for a preview.',
+    'verdict: 🟢 MATCH — colour + layout align; residual (MAE 6.4, blur 6.0) is resolution/edge detail, ' +
+      'harmless for a preview.',
   ])
 })
 

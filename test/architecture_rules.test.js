@@ -33,7 +33,8 @@ const SCHEMA = {
 const BRIDGE_IMPORT = "import {call as rpc,onEvent} from './bridge'\n"
 const FILES = {
   'native/backend/server.js':
-    "const {methods}=require('./methods');const {validateRequest}=require('../contracts/runtime');validateRequest({});module.exports=methods\n",
+    "const {methods}=require('./methods');const " +
+    "{validateRequest}=require('../contracts/runtime');validateRequest({});module.exports=methods\n",
   'native/backend/methods.js': 'const methods={alpha:async()=>({})};module.exports={methods}\n',
   'native/backend/domain.js': "function send(emit){emit('alpha.done',{})};module.exports={send}\n",
   'native/contracts/runtime.js': 'exports.validateRequest=x=>x;exports.validateReply=x=>x\n',
@@ -46,7 +47,8 @@ const FILES = {
     'export function onEvent(name:string,fn:Function){}\n',
   'native/ui/src/main.ts': `${BRIDGE_IMPORT}rpc('alpha')\n`,
   'native/photocraft/apps/album-studio/src/shell.rs':
-    'fn handle(method:&str){ match method {\n "shell.fixture" =>{},\n _=>{}\n}}\nfn event(){json!({"event":"shell.fixtureEvent"});}\n',
+    'fn handle(method:&str){ match method {\n "shell.fixture" =>{},\n _=>{}\n}}\n' +
+    'fn event(){json!({"event":"shell.fixtureEvent"});}\n',
   'native/photocraft/apps/album-studio/src/backend.rs': '// no backend exit event in this miniature repository\n',
   'src/license_public_key.pem': 'fixture public key, not a credential\n',
 }
@@ -110,7 +112,7 @@ test('the miniature repository passes as it stands', async (t) => {
   assert.deepEqual(result.contracts.uiCalls, ['alpha'])
 })
 
-test('protocol names: literals, through brackets, as and satisfies; no argument or a template with a hole is dynamic', async (t) => {
+test('protocol names: literals, bracketed, as and satisfies; no argument or a holed template is dynamic', async (t) => {
   assert.deepEqual(await protocol(t, "rpc('alpha')\n"), calls(['alpha']))
   assert.deepEqual(await protocol(t, 'rpc(`alpha`)\n'), calls(['alpha']))
   assert.deepEqual(await protocol(t, "rpc(('alpha'))\n"), calls(['alpha']))
@@ -141,12 +143,12 @@ test('protocol names: a parameter by its literal or union type, else by its defa
   assert.deepEqual(await protocol(t, 'function go(m:string){rpc(m)}\n'), calls([], [2]))
 })
 
-test('protocol names: a destructured parameter, or one of another name, is passed over and the search goes outward', async (t) => {
+test('protocol names: a destructured or differently named parameter is passed over, searching outward', async (t) => {
   assert.deepEqual(await protocol(t, "const m='alpha'\nfunction go({m}:{m:string}){rpc(m)}\n"), calls(['alpha']))
   assert.deepEqual(await protocol(t, "const m='alpha'\nfunction go(other:'beta'){rpc(m)}\n"), calls(['alpha']))
 })
 
-test('protocol names: a constant at the top, in a block or in an enclosing function, by its type or its value', async (t) => {
+test('protocol names: a constant at the top, in a block or an enclosing function, by type or value', async (t) => {
   assert.deepEqual(await protocol(t, "const m='alpha'\nrpc(m)\n"), calls(['alpha']))
   assert.deepEqual(await protocol(t, "rpc(m)\nconst m='alpha'\n"), calls(['alpha']))
   assert.deepEqual(await protocol(t, "{const m='alpha';rpc(m)}\n"), calls(['alpha']))
@@ -295,7 +297,8 @@ const MESSAGE = {
   GENERATED_TYPES_MISSING: 'Canonical generated TypeScript types are missing.',
   TYPES_PARITY_CHECK_MISSING: 'Generated type parity needs an actual deterministic generator --check gate.',
   DEPENDENCY_CYCLE:
-    'A dependency cycle crosses module ownership; extract a shared lower-level invariant or explicitly review a policy exception.',
+    'A dependency cycle crosses module ownership; extract a shared lower-level invariant or explicitly ' +
+    'review a policy exception.',
 }
 const v = (code, extra = {}, message = MESSAGE[code]) => ({ code, message, ...extra })
 const violations = async (t, files, edit) => (await repo(t, files, edit)).violations
@@ -342,7 +345,8 @@ test('sources: a layer imports only what it allows, and nothing outside the laye
   assert.deepEqual(
     await violations(t, {
       [EXTRA]:
-        "require('../../../outside')\nrequire('../../scripts/tool')\nrequire('../ui/src/bridge')\nrequire('../../src/shared')\n",
+        "require('../../../outside')\nrequire('../../scripts/tool')\nrequire('../ui/src/bridge')\n" +
+        "require('../../src/shared')\n",
       '../outside.js': '',
       'scripts/tool.js': '',
       'src/shared.js': '',
@@ -369,7 +373,8 @@ test('sources: forbidden packages by name or prefix, and builtins only from the 
   assert.deepEqual(
     await violations(t, {
       [EXTRA]:
-        "require('electron')\nrequire('@electron/remote')\nrequire('firebase-admin')\nrequire('electron-store')\nrequire('node:fs')\nrequire('fs')\n",
+        "require('electron')\nrequire('@electron/remote')\nrequire('firebase-admin')\nrequire('electron-store')\n" +
+        "require('node:fs')\nrequire('fs')\n",
       [ui]: "import fs from 'node:fs'\nimport path from 'path'\nimport store from 'electron-store'\n",
     }),
     [
@@ -398,7 +403,7 @@ test('reachability: modules no entry reaches are reported, .d.ts files aside, an
   )
 })
 
-test('reachability: a tool folder’s scripts are entries, not its .d.ts files or stylesheets; a missing folder is passed over', async (t) => {
+test('reachability: tool scripts are entries, not .d.ts or stylesheets; a missing folder is skipped', async (t) => {
   const files = {
     'tools/run.mjs': "import '../native/backend/domain.js'\n",
     'tools/types.d.ts': "import '../native/contracts/types'\n",
@@ -463,7 +468,7 @@ test('runtime: no runtime policy, or one with no entries or resources, gives an 
   }
 })
 
-test('runtime: packages by name, scoped ones by scope and name; builtins, relative and absolute specs are not packages', async (t) => {
+test('runtime: packages by name, scoped ones by scope and name; builtins and paths are not packages', async (t) => {
   const server = 'native/backend/server.js'
   const result = await repo(t, {
     [server]:
@@ -530,7 +535,10 @@ test('collector: a failing collector is reported with its message, and nothing i
   )
   assert.match(
     failed.violations[0].message,
-    /^The actual packaging collector did not return a complete closure: Command failed: .*collect-backend\.mjs\nno closure$/,
+    new RegExp(
+      '^The actual packaging collector did not return a complete closure: ' +
+        'Command failed: .*collect-backend\\.mjs\\nno closure$',
+    ),
   )
   assert.equal(failed.runtime.comparedWithCollector, false)
   const garbled = await repo(t, { [COLLECTOR]: "process.stdout.write('not json')\n" }, collect)
@@ -890,7 +898,8 @@ test('contracts: the complete inventory', async (t) => {
     schemaSha256: require('node:crypto').createHash('sha256').update(JSON.stringify(SCHEMA)).digest('hex'),
     limitations: [
       'Registry/reference/callsite parity does not prove validator semantics or migration correctness.',
-      'Rust shell inventory is source-only; opaque serde_json::Value is not a typed Rust DTO or an executed native bridge test.',
+      'Rust shell inventory is source-only; opaque serde_json::Value is not a typed Rust DTO or an ' +
+        'executed native bridge test.',
     ],
   })
 })
@@ -952,7 +961,8 @@ test('reachability: a module only an unreachable module imports is unreachable t
 test('contracts: protocol calls and events are read only in the backend and the interface', async (t) => {
   const result = await repo(t, {
     'native/contracts/caller.ts':
-      "import {call as rpc,onEvent} from '../ui/src/bridge'\ndeclare const n:string\nrpc('ghost')\nrpc(n)\nonEvent('ghost.event',()=>{})\n",
+      "import {call as rpc,onEvent} from '../ui/src/bridge'\ndeclare const n:string\nrpc('ghost')\nrpc(n)\n" +
+      "onEvent('ghost.event',()=>{})\n",
   })
   assert.deepEqual(result.contracts.uiCalls, ['alpha'])
   assert.deepEqual(result.contracts.events, ['alpha.done', 'shell.fixtureEvent'])
@@ -1005,7 +1015,9 @@ test('order: the contract checks report in the order they run', async (t) => {
     t,
     {
       'native/backend/methods.js': 'const methods={alpha:async()=>({}),beta:async()=>({})};module.exports={methods}\n',
-      'native/ui/src/main.ts': `${BRIDGE_IMPORT}declare const n:string\nrpc('alpha')\nrpc(n)\nonEvent(n,()=>{})\nrpc('delta')\nonEvent('omega',()=>{})\n`,
+      'native/ui/src/main.ts':
+        `${BRIDGE_IMPORT}declare const n:string\nrpc('alpha')\nrpc(n)\nonEvent(n,()=>{})\nrpc('delta')\n` +
+        `onEvent('omega',()=>{})\n`,
       ...manifest((m) => {
         m.methods.alpha.owner = 'shell'
         m.methods.gamma = { owner: 'backend', params: '#/$defs/Nope', result: '#/$defs/Result' }
@@ -1040,7 +1052,7 @@ test('order: the contract checks report in the order they run', async (t) => {
   )
 })
 
-test('order: a missing runtime resource before the collector; packaging lists files, then packages, then forbidden files', async (t) => {
+test('order: missing resources come before the collector; packaging: files, packages, forbidden files', async (t) => {
   const failed = await repo(t, { [COLLECTOR]: 'process.exit(3)\n' }, (f) => {
     collect(f)
     f.policy.runtime.resources.push('native/contracts/gone.json')

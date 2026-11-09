@@ -38,7 +38,8 @@ async function fixture(t) {
   }
   write(
     'native/backend/server.js',
-    "const {methods}=require('./methods');const {validateRequest}=require('../contracts/runtime');validateRequest({});module.exports=methods\n",
+    "const {methods}=require('./methods');const " +
+      "{validateRequest}=require('../contracts/runtime');validateRequest({});module.exports=methods\n",
   )
   write('native/backend/methods.js', 'const methods={alpha:async()=>({})};module.exports={methods}\n')
   write('native/backend/domain.js', "function send(emit){emit('alpha.done',{})};module.exports={send}\n")
@@ -48,7 +49,8 @@ async function fixture(t) {
   write('native/contracts/album-studio.schema.json', JSON.stringify(schema))
   write(
     'native/ui/src/bridge.ts',
-    "import {validateReply} from '../../contracts/runtime.js';export function call(method:string){return validateReply({method})};export function onEvent(name:string,fn:Function){}\n",
+    "import {validateReply} from '../../contracts/runtime.js';export function call(method:string){return " +
+      'validateReply({method})};export function onEvent(name:string,fn:Function){}\n',
   )
   write(
     'native/ui/src/main.ts',
@@ -56,12 +58,14 @@ async function fixture(t) {
   )
   write(
     'native/photocraft/apps/album-studio/src/shell.rs',
-    'fn handle(method:&str){ match method {\n "shell.fixture" =>{},\n _=>{}\n}}\nfn event(){json!({"event":"shell.fixtureEvent"});}\n',
+    'fn handle(method:&str){ match method {\n "shell.fixture" =>{},\n _=>{}\n}}\n' +
+      'fn event(){json!({"event":"shell.fixtureEvent"});}\n',
   )
   write('native/photocraft/apps/album-studio/src/backend.rs', '// no backend exit event in this miniature fixture\n')
   write(
     'native/scripts/generate-contract-types.mjs',
-    "import fs from 'node:fs';if(fs.readFileSync('native/contracts/types.ts','utf8')!=='export type Result = Record<string, unknown>\\n')process.exit(1)\n",
+    "import fs from 'node:fs';if(fs.readFileSync('native/contracts/types.ts','utf8')!=='export type Result = " +
+      "Record<string, unknown>\\n')process.exit(1)\n",
   )
   write('src/license_public_key.pem', 'fixture public key, not a credential\n')
   const packagedClosure = {
@@ -81,7 +85,7 @@ async function fixture(t) {
 }
 const codes = (result) => result.violations.map((item) => item.code)
 
-test('the architecture graph inventories lazy runtime dependencies, protocol aliases, native handlers and actual closure', async (t) => {
+test('the graph lists lazy runtime dependencies, protocol aliases, native handlers and actual closure', async (t) => {
   const f = await fixture(t),
     result = f.check()
   assert.equal(result.ok, true, JSON.stringify(result.violations))
@@ -96,11 +100,12 @@ test('the architecture graph inventories lazy runtime dependencies, protocol ali
   assert.equal(result.runtime.comparedWithCollector, true)
 })
 
-test('real forbidden imports fail while commented and stringified fake imports do not become graph edges', async (t) => {
+test('real forbidden imports fail; commented and stringified fake imports do not become graph edges', async (t) => {
   const f = await fixture(t)
   f.write(
     'native/ui/src/main.ts',
-    "import fs from 'node:fs';import backend from '../../backend/methods.js';// require('../../../server/private')\nconst example=\"require('electron')\"\n",
+    "import fs from 'node:fs';import backend from '../../backend/methods.js';// require('../../../server/private')\n" +
+      'const example="require(\'electron\')"\n',
   )
   const result = f.check()
   assert.ok(codes(result).includes('FORBIDDEN_PACKAGE'))
@@ -129,7 +134,9 @@ test('a packaging collector cannot silently omit a lazy runtime module, source d
   const f = await fixture(t)
   f.write(
     'native/backend/server.js',
-    "const {methods}=require('./methods');const {validateRequest}=require('../contracts/runtime');validateRequest({});exports.lazy=()=>require('./late');exports.codec=()=>require('missing-package')\n",
+    "const {methods}=require('./methods');const " +
+      "{validateRequest}=require('../contracts/runtime');validateRequest({});exports.lazy=()=>require('./late');" +
+      "exports.codec=()=>require('missing-package')\n",
   )
   f.write('native/backend/late.js', 'module.exports={}\n')
   f.packagedClosure.files = f.packagedClosure.files.filter((file) => !file.endsWith('album-studio.schema.json'))
@@ -173,7 +180,8 @@ test('namespace and renamed UI bridge imports still require declared methods and
   const f = await fixture(t)
   f.write(
     'native/ui/src/main.ts',
-    "import * as bridge from './bridge';import {onEvent as listen,call as invoke} from './bridge';bridge.call('undeclared');invoke('also.missing');listen('new.event',()=>{})\n",
+    "import * as bridge from './bridge';import {onEvent as listen,call as invoke} from " +
+      "'./bridge';bridge.call('undeclared');invoke('also.missing');listen('new.event',()=>{})\n",
   )
   const result = f.check()
   assert.equal(result.violations.filter((item) => item.code === 'UI_METHOD_UNDECLARED').length, 2)
@@ -194,7 +202,7 @@ test('bounded literal-union UI methods are inventoried and unconstrained dynamic
   assert.ok(codes(f.check()).includes('DYNAMIC_PROTOCOL_METHOD'))
 })
 
-test('missing schemas, unresolved internal references and absent domain contracts cannot count as coverage', async (t) => {
+test('missing schemas, unresolved internal references and absent domain contracts are not coverage', async (t) => {
   const f = await fixture(t)
   f.manifest.methods.alpha.params = '#/$defs/Missing'
   delete f.manifest.persistedProject
@@ -211,7 +219,8 @@ test('importing but never calling a canonical validator is not a checked process
   const f = await fixture(t)
   f.write(
     'native/ui/src/bridge.ts',
-    "import {validateReply} from '../../contracts/runtime.js';export function call(method:string){return method};export function onEvent(name:string,fn:Function){}\n",
+    "import {validateReply} from '../../contracts/runtime.js';export function call(method:string){return " +
+      'method};export function onEvent(name:string,fn:Function){}\n',
   )
   assert.ok(
     f
@@ -256,7 +265,7 @@ test('native helper exit events are inventoried and canonical orphan events fail
   assert.ok(f.check().violations.some((item) => item.code === 'EVENT_SOURCE_MISSING' && item.event === 'orphan.event'))
 })
 
-test('changing canonical method ownership cannot redirect an existing executor across the native boundary', async (t) => {
+test('changing canonical method ownership cannot move an existing executor across the native boundary', async (t) => {
   const f = await fixture(t)
   f.manifest.methods.alpha.owner = 'shell'
   f.manifest.methods['shell.fixture'].owner = 'backend'
@@ -271,7 +280,7 @@ test('changing canonical method ownership cannot redirect an existing executor a
   )
 })
 
-test('a module no application entry point reaches is reported; type declarations and issuer-only imports are not', async (t) => {
+test('a module no entry point reaches is reported; type declarations and issuer-only imports are not', async (t) => {
   const f = await fixture(t)
   f.policy.reachability = { entries: ['native/backend/server.js', 'native/ui/src/main.ts', 'server/index.js'] }
   f.write('src/orphan.js', 'module.exports = {}\n')
@@ -288,7 +297,7 @@ test('a module no application entry point reaches is reported; type declarations
   }
 })
 
-test('tool scripts are entry points, type-only and multi-step issuer imports count, and a missing entry is reported', async (t) => {
+test('tool scripts are entries; type-only and multi-step issuer imports count; a lost entry is reported', async (t) => {
   const f = await fixture(t)
   f.policy.reachability = {
     entries: ['native/backend/server.js', 'native/ui/src/main.ts', 'server/index.js', 'server/keygen.js'],

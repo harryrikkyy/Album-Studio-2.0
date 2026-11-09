@@ -304,7 +304,7 @@ test('a folder with no PSDs exits 1, and a missing folder fails with ENOENT', (t
   assert.match(missing.stderr, /ENOENT: no such file or directory, stat '.*gone'/)
 })
 
-test('discovery: any-case .psd names, no dot-files or dot-folders, six folders deep but not seven, and named files', (t) => {
+test('discovery: any-case .psd names, no dot-files or dot-folders, six folders deep not seven, named files', (t) => {
   const dir = folder(t)
   psd(path.join(dir, 'A.PSD'))
   psd(path.join(dir, '.hidden.psd'))

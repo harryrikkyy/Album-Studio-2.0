@@ -193,7 +193,7 @@ test('packaging refuses dependency drift and never removes a pre-existing app bu
   assert.doesNotMatch(script, /rm\s+-rf\s+"\$APP"/)
 })
 
-test('a named architecture branch reconstructs the exact commit without relying on the legacy bundle branch', async (t) => {
+test('a named architecture branch rebuilds the exact commit without the legacy bundle branch', async (t) => {
   const f = fixture(t),
     ref = 'refs/heads/codex/native-contracts'
   f.git('branch', 'codex/native-contracts')
@@ -247,7 +247,9 @@ test('a source edit made during compilation cannot receive a successful provenan
     rustc = path.join(bin, 'rustc')
   fs.writeFileSync(
     cargo,
-    `#!${process.execPath}\nif(process.argv.includes('--version'))console.log('cargo 1.99.0 (fixture)');else require('node:fs').writeFileSync(${JSON.stringify(path.join(f.engine, 'Cargo.lock'))},'concurrent source edit\\n');\n`,
+    `#!${process.execPath}\nif(process.argv.includes('--version'))console.log('cargo 1.99.0 (fixture)');else ` +
+      `require('node:fs').writeFileSync(${JSON.stringify(path.join(f.engine, 'Cargo.lock'))},'concurrent source ` +
+      `edit\\n');\n`,
     { mode: 0o700 },
   )
   fs.writeFileSync(rustc, `#!${process.execPath}\nconsole.log('rustc 1.99.0 (fixture)');\n`, { mode: 0o700 })
@@ -264,14 +266,16 @@ test('a source edit made during compilation cannot receive a successful provenan
   }
 })
 
-test('a build pin changed during compilation cannot be certified even if its source commit stays the same', async (t) => {
+test('a build pin changed during compilation is not certified even if its source commit stays the same', async (t) => {
   const f = fixture(t),
     { buildEngine } = await scripts(),
     bin = path.join(f.root, 'bin')
   fs.mkdirSync(bin)
   fs.writeFileSync(
     path.join(bin, 'cargo'),
-    `#!${process.execPath}\nif(process.argv.includes('--version'))console.log('cargo 1.99.0 (fixture)');else {const fs=require('node:fs'),p=${JSON.stringify(f.manifest)},m=JSON.parse(fs.readFileSync(p));m.features=[];fs.writeFileSync(p,JSON.stringify(m));}\n`,
+    `#!${process.execPath}\nif(process.argv.includes('--version'))console.log('cargo 1.99.0 (fixture)');else {const ` +
+      `fs=require('node:fs'),p=${JSON.stringify(f.manifest)},m=JSON.parse(fs.readFileSync(p));m.features=[];` +
+      `fs.writeFileSync(p,JSON.stringify(m));}\n`,
     { mode: 0o700 },
   )
   fs.writeFileSync(path.join(bin, 'rustc'), `#!${process.execPath}\nconsole.log('rustc 1.99.0 (fixture)');\n`, {

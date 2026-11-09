@@ -79,7 +79,8 @@ const unknownMethod: MethodName = 'nope'
 // @ts-expect-error invalid event discriminator
 const unknownEvent: EventName = 'nope'
 // @ts-expect-error library results guarantee isDefault
-const missingDefault: MethodResult<'library.collections'> = { collections:[{path:'/t',name:'T',exists:true,templates:1,albums:[]}],defaultsChosen:false }
+const missingDefault: MethodResult<'library.collections'> = { collections:[{path:'/t',name:'T',exists:true,templates:1,
+  albums:[]}],defaultsChosen:false }
 // @ts-expect-error exported print settings guarantee both qualities
 const missingQuality: MethodResult<'export.plan'>['settings'] = {size:'print',heightInches:12,ppi:300}
 void [album,names,bad,noIdentity,unknownMethod,unknownEvent,missingDefault,missingQuality]
