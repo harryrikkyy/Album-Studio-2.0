@@ -62,7 +62,9 @@ const holder = `
 const {acquireProjectLease}=require(process.argv[1]);
 acquireProjectLease(process.argv[2],{kind:'fixture-holder'}).then(async lease=>{
  process.send({ready:true,file:lease.file,folder:lease.folder,lockPath:lease.lockPath,token:lease.token});
- process.on('message',async message=>{try{if(message==='release'){await lease.release();process.exit(0)}else if(message==='check'){await lease.assertOwned();process.send({owned:true})}}catch(e){process.send({error:e.message});process.exit(3)}});
+ process.on('message',async message=>{try{if(message==='release'){await lease.release();
+   process.exit(0)}else if(message==='check'){await lease.assertOwned();
+   process.send({owned:true})}}catch(e){process.send({error:e.message});process.exit(3)}});
 }).catch(e=>{console.error(e.stack);process.exit(2)});
 `
 
@@ -122,7 +124,8 @@ const path=require('path'),exclusive=require(path.join(path.dirname(process.argv
 const rename=exclusive.renameExclusive;
 exclusive.renameExclusive=async(from,to)=>{await rename(from,to);
  const boundary=process.argv[3];
- if(boundary==='published'&&to.endsWith('.lock')||boundary==='guard'&&to.endsWith('.lock.reclaim')||boundary==='captured'&&to.includes('-stale-')||boundary==='release'&&to.includes('-released-')){
+ if(boundary==='published'&&to.endsWith('.lock')||boundary==='guard'&&to.endsWith('.lock.reclaim')
+   ||boundary==='captured'&&to.includes('-stale-')||boundary==='release'&&to.includes('-released-')){
   process.send({checkpoint:boundary,path:to},()=>process.kill(process.pid,'SIGKILL'));await new Promise(()=>{});
  }
 };
@@ -194,12 +197,14 @@ test('an initially unguarded contender cannot start work in the stale-reclaimer 
   const rename=exclusive.renameExclusive;let paused=false;
   const pause=phase=>new Promise(resolve=>{process.once('message',()=>resolve());process.send({phase})});
   exclusive.renameExclusive=async(from,to)=>{
-   if(process.argv[3]==='normal'&&!paused&&from.includes('.candidate-')&&to.endsWith('.lock')){paused=true;await pause('before-publication')}
+   if(process.argv[3]==='normal'&&!paused&&from.includes('.candidate-')&&to.endsWith('.lock')){paused=true;
+     await pause('before-publication')}
    await rename(from,to);
    if(process.argv[3]==='reclaimer'&&to.includes('-stale-'))await pause('old-captured');
   };
   require(process.argv[1]).acquireProjectLease(process.argv[2],{kind:process.argv[3]}).then(lease=>{
-   process.send({state:'acquired'});process.on('message',async message=>{if(message==='release'){await lease.release();process.exit(0)}});
+   process.send({state:'acquired'});process.on('message',async message=>{if(message==='release'){await lease.release();
+     process.exit(0)}});
   }).catch(e=>{process.send({state:'blocked',error:e.message},()=>process.exit(0))});
   `
   const normal = child(worker, [f.file, 'normal'])
@@ -276,7 +281,7 @@ test('replacing the album directory at the same spelling invalidates the old lea
   assert.ok(fs.existsSync(path.join(moved, path.basename(lease.lockPath), 'owner.json')))
 })
 
-test('a separate live helper blocks aliases and release lets another helper acquire without changing project bytes', async (t) => {
+test('a separate live helper blocks aliases; release lets another acquire, project bytes unchanged', async (t) => {
   const { acquireProjectLease } = require(modulePath),
     f = fixture(t),
     bytes = fs.readFileSync(f.file)
@@ -305,7 +310,10 @@ test('real helpers with different timezone and locale environments cannot steal 
     await owner.done
   })
   const held = await owner.message()
-  const attempt = `require(process.argv[1]).acquireProjectLease(process.argv[2],{kind:'different-environment'}).then(async l=>{await l.release();process.send({stolen:true},()=>process.exit(0))},e=>process.send({blocked:true,error:e.message},()=>process.exit(0)))`
+  const attempt =
+    `require(process.argv[1]).acquireProjectLease(process.argv[2],{kind:'different-environment'}).then(async ` +
+    'l=>{await l.release();process.send({stolen:true},()=>process.exit(0))},e=>process.send({blocked:true,' +
+    'error:e.message},()=>process.exit(0)))'
   const contender = child(attempt, [f.folder], { TZ: 'Asia/Tokyo', LANG: 'de_DE.UTF-8', LC_ALL: 'de_DE.UTF-8' })
   const result = await contender.message()
   await contender.done
@@ -380,7 +388,7 @@ test('malformed, oversized, foreign-host and unknown live owners are never stole
   }
 })
 
-test('serialization queues short operations, releases failed tails and keeps separate projects independent', async (t) => {
+test('serialization queues short operations, releases failed tails and keeps projects independent', async (t) => {
   const { serializeProject } = require(modulePath),
     f = fixture(t),
     order = []
@@ -420,7 +428,8 @@ test('a held lease that finds a reclamation guard reports its lock lost', async 
       [
         'PROJECT_LOCK_LOST',
         guardPath,
-        `Project ownership is being recovered or released; wait before publishing. Existing lock evidence has been preserved at ${guardPath}.`,
+        'Project ownership is being recovered or released; wait before publishing. Existing lock evidence has been ' +
+          `preserved at ${guardPath}.`,
       ],
     )
     return true
@@ -448,7 +457,9 @@ test('a guard that cannot be retired fails the release, alone or after the lock 
       () => null,
       (e) => e,
     )
-    const guardFailure = `injected move failure for ${path.basename(guardPath)} Both lock locations were preserved for inspection: ${guardPath}; `
+    const guardFailure =
+      `injected move failure for ${path.basename(guardPath)} Both lock locations were preserved for ` +
+      `inspection: ${guardPath}; `
     if (lockToo) {
       assert.ok(error.message.startsWith(`injected move failure for ${path.basename(lease.lockPath)} `), error.message)
       assert.ok(error.message.includes(` Guard release failed: ${guardFailure}`), error.message)
@@ -538,8 +549,12 @@ test('a failed reclamation also reports a guard it could not retire, and keeps b
     () => null,
     (e) => e,
   )
-  const lockFailure = `injected move failure for ${path.basename(lockPath)} Both lock locations were preserved for inspection: ${lockPath}; `
-  const guardFailure = `injected move failure for ${path.basename(guardPath)} Both lock locations were preserved for inspection: ${guardPath}; `
+  const lockFailure =
+    `injected move failure for ${path.basename(lockPath)} Both lock locations were preserved for ` +
+    `inspection: ${lockPath}; `
+  const guardFailure =
+    `injected move failure for ${path.basename(guardPath)} Both lock locations were preserved for ` +
+    `inspection: ${guardPath}; `
   assert.ok(error.message.startsWith(lockFailure), error.message)
   assert.ok(error.message.includes(` Guard recovery failed: ${guardFailure}`), error.message)
   assert.ok(!error.message.includes('The acquired owner remains preserved'), error.message)
@@ -562,7 +577,9 @@ test('a guard stuck after a reclamation says the new owner stays on the lock', a
     () => null,
     (e) => e,
   )
-  const guardFailure = `injected move failure for ${path.basename(guardPath)} Both lock locations were preserved for inspection: ${guardPath}; `
+  const guardFailure =
+    `injected move failure for ${path.basename(guardPath)} Both lock locations were preserved for ` +
+    `inspection: ${guardPath}; `
   assert.ok(error.message.startsWith(guardFailure), error.message)
   assert.ok(
     error.message.endsWith(` The acquired owner remains preserved at ${lockPath}; no project work was started.`),

@@ -123,13 +123,18 @@ test('a new project appearing during exclusive installation is preserved', async
 })
 
 const crash = `
-const path=require('path'),exclusive=require(path.join(path.dirname(process.argv[1]),'exclusive_rename')),rename=exclusive.renameExclusive;
+const path=require('path'),exclusive=require(path.join(path.dirname(process.argv[1]),'exclusive_rename')),
+  rename=exclusive.renameExclusive;
 exclusive.renameExclusive=async(from,to)=>{await rename(from,to);const at=process.argv[4];
- if(at==='journal'&&path.basename(to).startsWith('save-')||at==='backup-captured'&&path.basename(to)==='captured-backup'||at==='backup-installed'&&to===process.argv[2]+'.bak'||at==='project-captured'&&path.basename(to)==='captured-project'||at==='project-installed'&&to===process.argv[2]||at==='commit'&&path.basename(to)==='commit.json'){
+ if(at==='journal'&&path.basename(to).startsWith('save-')||at==='backup-captured'&&path.basename(to)==='captured-backup'
+   ||at==='backup-installed'&&to===process.argv[2]+'.bak'
+   ||at==='project-captured'&&path.basename(to)==='captured-project'||at==='project-installed'&&to===process.argv[2]
+   ||at==='commit'&&path.basename(to)==='commit.json'){
   process.send({checkpoint:at},()=>process.kill(process.pid,'SIGKILL'));await new Promise(()=>{});
  }
 };
-require(process.argv[1]).saveProject(process.argv[2],{albumPages:{},marker:'new project'},process.argv[3],{assertOwned:async()=>{}}).then(()=>process.exit(0),e=>{console.error(e.stack);process.exit(2)});
+require(process.argv[1]).saveProject(process.argv[2],{albumPages:{},marker:'new project'},process.argv[3],{
+  assertOwned:async()=>{}}).then(()=>process.exit(0),e=>{console.error(e.stack);process.exit(2)});
 `
 for (const boundary of [
   'journal',
@@ -199,9 +204,15 @@ for (const spelling of ['folder', 'file', 'symlink'])
       else process.env.ALBUM_STUDIO_DATA_DIR = oldData
     })
     const source = `
-const path=require('path'),exclusive=require(path.join(path.dirname(process.argv[1]),'exclusive_rename')),rename=exclusive.renameExclusive;
-exclusive.renameExclusive=async(from,to)=>{await rename(from,to);if(path.basename(to)==='captured-project'){process.send({captured:true},()=>process.kill(process.pid,'SIGKILL'));await new Promise(()=>{})}};
-;(async()=>{const jobs=require(path.join(path.dirname(process.argv[1]),'jobs'));const lease=await jobs.reserveJob('render',process.argv[2]);await require(process.argv[1]).saveProject(process.argv[2],{albumPages:{},marker:'new project'},process.argv[3],{assertOwned:()=>lease.project.assertOwned()});})().catch(e=>{console.error(e.stack);process.exit(2)});
+const path=require('path'),exclusive=require(path.join(path.dirname(process.argv[1]),'exclusive_rename')),
+  rename=exclusive.renameExclusive;
+exclusive.renameExclusive=async(from,to)=>{await rename(from,to);
+  if(path.basename(to)==='captured-project'){process.send({captured:true},()=>process.kill(process.pid,'SIGKILL'));
+  await new Promise(()=>{})}};
+;(async()=>{const jobs=require(path.join(path.dirname(process.argv[1]),'jobs'));
+  const lease=await jobs.reserveJob('render',process.argv[2]);
+  await require(process.argv[1]).saveProject(process.argv[2],{albumPages:{},marker:'new project'},process.argv[3],{
+  assertOwned:()=>lease.project.assertOwned()});})().catch(e=>{console.error(e.stack);process.exit(2)});
 `
     const child = spawn(process.execPath, ['-e', source, modulePath, f.file, revision(f.old)], {
       stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
@@ -240,7 +251,7 @@ exclusive.renameExclusive=async(from,to)=>{await rename(from,to);if(path.basenam
     assert.deepEqual(fs.readFileSync(f.file), f.old)
   })
 
-test('a completed save whose history retirement fails is reported as committed with the exact retained path', async (t) => {
+test('a save whose history retirement fails is reported as committed, with the exact retained path', async (t) => {
   const { saveProject } = require(modulePath),
     f = fixture(t),
     exclusive = require('../lib/exclusive_rename'),

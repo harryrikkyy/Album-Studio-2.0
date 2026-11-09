@@ -621,7 +621,9 @@ test('a stop asked for after the commit is too late', async () => {
 
 test('a failure after the transfer points at the work and leaves it', async () => {
   const { finished, named } = await running({ publishDelivery: () => fail('journal full') })
-  const error = `journal full Inspect prepared delivery work at ${STAGE} and any reported recovery history before retrying; the caller did not remove it.`
+  const error =
+    `journal full Inspect prepared delivery work at ${STAGE} and any reported recovery history before retrying; ` +
+    'the caller did not remove it.'
   assert.equal(finished.error, error)
   assert.equal(finished.failed, 1)
   assert.deepEqual(named('cleanup'), [])
@@ -681,7 +683,9 @@ test('a committed delivery with a recovery failure reports both', async () => {
     },
   })
   const finished = await h.run()
-  const error = `history blocked Inspect prepared delivery work at ${STAGE} and any reported recovery history before retrying; the caller did not remove it.`
+  const error =
+    `history blocked Inspect prepared delivery work at ${STAGE} and any reported recovery history before retrying; ` +
+    'the caller did not remove it.'
   assert.equal(finished.cancelled, false)
   assert.equal(finished.done, 2)
   assert.equal(finished.failed, 0)

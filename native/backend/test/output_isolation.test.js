@@ -52,7 +52,12 @@ function bounded(promise, ms, label) {
   ]).finally(() => clearTimeout(timer))
 }
 async function held(t, album, kind = 'render') {
-  const source = `const jobs=require(${JSON.stringify(require.resolve('../lib/jobs'))});let lease;const timer=setTimeout(()=>process.exit(91),15000);process.on('message',async m=>{if(m==='release'){try{await jobs.releaseJob(lease);clearTimeout(timer);process.disconnect()}catch(e){console.error(e.stack);process.exit(92)}}});jobs.reserveJob(${JSON.stringify(kind)},${JSON.stringify(album)}).then(l=>{lease=l;process.send({held:true})},e=>{console.error(e.stack);process.exit(93)});`
+  const source =
+    `const jobs=require(${JSON.stringify(require.resolve('../lib/jobs'))});let lease;const ` +
+    `timer=setTimeout(()=>process.exit(91),15000);process.on('message',async m=>{if(m==='release'){try{await ` +
+    'jobs.releaseJob(lease);clearTimeout(timer);process.disconnect()}catch(e){console.error(e.stack);process.exit(92)' +
+    `}}});jobs.reserveJob(${JSON.stringify(kind)},${JSON.stringify(album)}).then(l=>{lease=l;` +
+    'process.send({held:true})},e=>{console.error(e.stack);process.exit(93)});'
   const child = spawn(process.execPath, ['-e', source], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] })
   let stderr = '',
     killed = false
@@ -131,7 +136,7 @@ test('physical sheet-folder aliases share ownership even when their logical pare
   await held(t, f.projects[0])
   await assert.rejects(reserve(f.projects[1], 'render'), /busy|progress|locked|lease/i)
 })
-test('album cache clearing, export planning and proof refresh cannot mutate a different project-held output root', async (t) => {
+test('cache clearing, export planning and proof refresh cannot change the output root of other projects', async (t) => {
   const f = fixture(t),
     raw = path.join(f.outputs[0], '.album-studio', 'raw'),
     image = path.join(raw, 'customer.jpg')
@@ -185,7 +190,7 @@ test('a changed private namespace record invalidates a held job and preserves th
   }
   assert.equal(fs.readFileSync(file, 'utf8'), 'manual namespace change')
 })
-test('render records reject another project and malformed history without changing either project or cache', async (t) => {
+test('render records refuse another project and bad history without changing either project or cache', async (t) => {
   const f = fixture(t),
     folder = path.join(f.outputs[0], '.album-studio'),
     file = path.join(folder, 'render-cache.json')

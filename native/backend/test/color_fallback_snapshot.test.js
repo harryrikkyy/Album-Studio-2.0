@@ -59,7 +59,7 @@ function layerOnly(profile, pixels, psb) {
 const hash = (buf) => crypto.createHash('sha256').update(buf).digest('hex')
 
 for (const psb of [false, true])
-  test(`real-engine ${psb ? 'PSB' : 'PSD'} fallback consumes verified bytes across an A-to-B-to-A source race`, async (t) => {
+  test(`real-engine ${psb ? 'PSB' : 'PSD'} fallback uses verified bytes across an A-B-A source race`, async (t) => {
     const dir = tmpdir(),
       file = path.join(dir, `source.${psb ? 'psb' : 'psd'}`),
       output = path.join(dir, 'output.jpg')

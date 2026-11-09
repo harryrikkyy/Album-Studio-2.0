@@ -87,13 +87,17 @@ async function render(p) {
   return done
 }
 const worker = `
-const fs=require('fs'),path=require('path');const f=JSON.parse(process.argv[1]),at=process.argv[2],backend=process.argv[3];
+const fs=require('fs'),path=require('path');const f=JSON.parse(process.argv[1]),at=process.argv[2],
+  backend=process.argv[3];
 process.env.ALBUM_STUDIO_CACHE_DIR=path.join(f.root,'worker-cache');
 const exclusive=require(path.join(backend,'lib/exclusive_rename')),rename=exclusive.renameExclusive;
 exclusive.renameExclusive=async(from,to)=>{await rename(from,to);
-const b=path.basename(to);const hit=at==='sheet-captured'&&from===f.sheet||at==='sheet-installed'&&to===f.sheet||at==='cache-captured'&&b==='captured-cache'||at==='cache-installed'&&to===f.cache||at==='commit'&&b==='commit.json';
+const b=path.basename(to);const hit=at==='sheet-captured'&&from===f.sheet||at==='sheet-installed'&&to===f.sheet
+  ||at==='cache-captured'&&b==='captured-cache'||at==='cache-installed'&&to===f.cache||at==='commit'&&b==='commit.json';
 if(hit){process.send({checkpoint:at},()=>process.kill(process.pid,'SIGKILL'));await new Promise(()=>{})}};
-require(path.join(backend,'lib/render')).startRender({album:f.album,force:true},{emit:(event,data)=>{if(event==='render.finished'){process.send({unexpectedFinish:data});process.exit(3)}}}).catch(e=>{process.send({error:e.stack});process.exit(4)});
+require(path.join(backend,'lib/render')).startRender({album:f.album,force:true},{emit:(event,data)=>{
+  if(event==='render.finished'){process.send({unexpectedFinish:data});
+  process.exit(3)}}}).catch(e=>{process.send({error:e.stack});process.exit(4)});
 `
 async function crash(f, at) {
   const child = spawn(process.execPath, ['-e', worker, JSON.stringify(f), at, path.resolve(__dirname, '..')], {
@@ -169,7 +173,7 @@ test('ordinary album reopening restores a missing cache before reading sheet own
   assert.equal(sha(fs.readFileSync(f.cache)), sha(f.oldCache))
 })
 
-test('an album opens while its print drive is away, and recovers its interrupted render once the drive is back', async (t) => {
+test('an album opens while its print drive is away, and recovers its interrupted render once it is back', async (t) => {
   const f = await fixture(t, { drive: true }),
     drive = path.dirname(f.output),
     unplugged = `${drive} (unplugged)`

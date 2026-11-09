@@ -48,7 +48,12 @@ function fixture(t) {
   return { root, projects, outputs, closes }
 }
 async function held(f) {
-  const source = `const jobs=require(${JSON.stringify(require.resolve('../lib/jobs'))});let lease;const timer=setTimeout(()=>process.exit(91),15000);process.on('message',async m=>{if(m==='release'){try{await jobs.releaseJob(lease);clearTimeout(timer);process.disconnect()}catch(e){console.error(e.stack);process.exit(92)}}});jobs.reserveJob('render',${JSON.stringify(f.projects[0])}).then(l=>{lease=l;process.send({held:true})},e=>{console.error(e.stack);process.exit(93)})`
+  const source =
+    `const jobs=require(${JSON.stringify(require.resolve('../lib/jobs'))});let lease;const ` +
+    `timer=setTimeout(()=>process.exit(91),15000);process.on('message',async m=>{if(m==='release'){try{await ` +
+    'jobs.releaseJob(lease);clearTimeout(timer);process.disconnect()}catch(e){console.error(e.stack);process.exit(92)' +
+    `}}});jobs.reserveJob('render',${JSON.stringify(f.projects[0])}).then(l=>{lease=l;process.send({held:true})},e=>` +
+    '{console.error(e.stack);process.exit(93)})'
   const child = spawn(process.execPath, ['-e', source], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] })
   let stderr = '',
     stopped
@@ -164,7 +169,7 @@ test('a real child-held job keeps its shared-page preview and manifest from anot
   await stopped()
 })
 
-test('output validation accepts root aliases and rejects metadata/nested recovery aliases without changing bytes', async (t) => {
+test('output validation takes root aliases, refuses metadata and nested recovery ones, changes no bytes', async (t) => {
   const { validateOutputPaths } = require('../lib/output_paths')
   for (const entry of [
     '.album-studio',

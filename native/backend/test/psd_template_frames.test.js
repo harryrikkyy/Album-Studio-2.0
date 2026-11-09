@@ -262,9 +262,11 @@ const BUDGET = 900 * 1024 * 1024
 const CHANGED_READ = 'The template changed before its verified bytes were read. Retry from a stable original.'
 const CHANGED_BACKDROP = 'The template changed while its backdrop was made. Retry from a stable source.'
 const NO_CMYK =
-  'CMYK template frame masks cannot yet be verified. Convert and save the template as RGB before using it for album proofs.'
+  'CMYK template frame masks cannot yet be verified. Convert and save the template as RGB before using ' +
+  'it for album proofs.'
 const NO_DEPTH =
-  'High-depth template frame masks cannot yet be verified. Convert and save the template as 8-bit RGB before using it for album proofs.'
+  'High-depth template frame masks cannot yet be verified. Convert and save the template as 8-bit RGB before using ' +
+  'it for album proofs.'
 
 function pixels(width, height, rgb, alpha = () => 255) {
   const data = new Uint8ClampedArray(width * height * 4)

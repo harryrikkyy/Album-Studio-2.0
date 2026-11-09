@@ -143,14 +143,17 @@ async function killedAt(f, boundary, operation = 'publish') {
 const fs = require('fs'), path = require('path')
 const input = ${JSON.stringify(input)}, boundary = ${JSON.stringify(boundary)}
 const die = () => process.kill(process.pid, 'SIGKILL')
-const rename = fs.promises.rename.bind(fs.promises), link = fs.promises.link.bind(fs.promises), copy = fs.promises.copyFile.bind(fs.promises), open = fs.promises.open.bind(fs.promises)
-const exclusive = require(${JSON.stringify(require.resolve('../lib/exclusive_rename'))}), atomic = exclusive.renameExclusive.bind(exclusive)
+const rename = fs.promises.rename.bind(fs.promises), link = fs.promises.link.bind(fs.promises),
+  copy = fs.promises.copyFile.bind(fs.promises), open = fs.promises.open.bind(fs.promises)
+const exclusive = require(${JSON.stringify(require.resolve('../lib/exclusive_rename'))}),
+  atomic = exclusive.renameExclusive.bind(exclusive)
 exclusive.renameExclusive = async (from, to) => {
   await atomic(from, to)
   if (boundary === 'old-to-backup' && to === path.join(input.stage, 'backup-0')) die()
   if (boundary === 'cache-to-backup' && to === path.join(input.stage, 'backup-3')) die()
   if (boundary === 'rollback-discard' && to === path.join(input.stage, 'discard-0')) die()
-  if (boundary === 'committed-cleanup' && from === input.stage && path.dirname(to) === path.join(path.dirname(input.paths.cache), 'delivery-history')) die()
+  if (boundary === 'committed-cleanup' && from === input.stage
+    && path.dirname(to) === path.join(path.dirname(input.paths.cache), 'delivery-history')) die()
 }
 fs.promises.open = async (file, ...args) => {
   const handle = await open(file, ...args)
@@ -169,21 +172,26 @@ fs.promises.open = async (file, ...args) => {
 }
 fs.promises.rename = async (from, to) => {
   await rename(from, to)
-  if (boundary === 'committed-marker' && to === path.join(input.stage, 'journal.json') && JSON.parse(fs.readFileSync(to)).phase === 'committed') die()
+  if (boundary === 'committed-marker' && to === path.join(input.stage,
+    'journal.json') && JSON.parse(fs.readFileSync(to)).phase === 'committed') die()
 }
 fs.promises.link = async (from, to) => {
   await link(from, to)
   if (boundary === 'prepared-journal' && to === path.join(input.stage, 'journal.json')) die()
 }
 fs.promises.copyFile = async (from, to, flags) => {
-  if (boundary === 'partial-copy' && to === input.targets[0]) { await fs.promises.writeFile(to, 'part', { flag: 'wx' }); die() }
+  if (boundary === 'partial-copy' && to === input.targets[0]) { await fs.promises.writeFile(to, 'part', { flag: 'wx' });
+    die() }
   await copy(from, to, flags)
   if (boundary === 'new-copy' && to === input.targets[0]) die()
 }
 const transaction = require(${JSON.stringify(require.resolve('../lib/delivery_transaction'))})
-const makeCache = (records) => ({ version: 2, albumFile: input.albumFile, generation: 'next', spreads: { first: { n: 1, high: { path: input.targets[0], stamp: records[0].stamp }, low: { path: input.targets[1], stamp: records[1].stamp } } }, pdf: { path: input.paths.pdf, stamp: records[2].stamp } })
+const makeCache = (records) => ({ version: 2, albumFile: input.albumFile, generation: 'next', spreads: { first: { n: 1,
+  high: { path: input.targets[0], stamp: records[0].stamp }, low: { path: input.targets[1],
+  stamp: records[1].stamp } } }, pdf: { path: input.paths.pdf, stamp: records[2].stamp } })
 const work = ${JSON.stringify(operation)} === 'publish'
-  ? transaction.publishDelivery(input.files, input.cache, input.stage, { paths: input.paths, albumFile: input.albumFile, makeCache })
+  ? transaction.publishDelivery(input.files, input.cache, input.stage, { paths: input.paths, albumFile: input.albumFile,
+    makeCache })
   : transaction.recoverDeliveries(input.paths, { albumFile: input.albumFile })
 work.then(() => process.exit(0), (e) => { console.error(e.stack); process.exit(1) })
 `
@@ -343,7 +351,7 @@ test('a cache or target edit while an asynchronous cache builder runs is rejecte
     })
 })
 
-test('source revision changes during final validation or marker flush restore the complete previous delivery', async (t) => {
+test('source revision changes during final validation or marker flush restore the previous delivery', async (t) => {
   for (const boundary of ['final-validation', 'commit-record-flush'])
     await t.test(boundary, async (tt) => {
       const f = await fixture(tt),
@@ -404,7 +412,7 @@ test('a snapshot validator must be a function before publication can begin', asy
   assert.equal(fs.existsSync(path.join(f.stage, 'journal.json')), false)
 })
 
-test('cancellation before publication, between files and after cache publication restores the complete prior set', async (t) => {
+test('cancelling before publication, between files or after cache publication restores the prior set', async (t) => {
   for (const boundary of [
     'before',
     'second-file',
@@ -1039,7 +1047,10 @@ test('another process cannot publish or recover while publication holds the albu
   const work = publish(f)
   try {
     await ready
-    const script = `require(${JSON.stringify(require.resolve('../lib/delivery_transaction'))}).recoverDeliveries(${JSON.stringify(f.paths)}, {albumFile:${JSON.stringify(f.albumFile)}}).then(() => process.exit(2), (e) => {console.error(e.message); process.exit(3)})`
+    const script =
+      `require(${JSON.stringify(require.resolve('../lib/delivery_transaction'))})` +
+      `.recoverDeliveries(${JSON.stringify(f.paths)}, {albumFile:${JSON.stringify(f.albumFile)}}).then(() => ` +
+      'process.exit(2), (e) => {console.error(e.message); process.exit(3)})'
     await assert.rejects(
       runFile(process.execPath, ['-e', script]),
       (error) => error.code === 3 && /already in progress/.test(error.stderr),
@@ -1062,10 +1073,13 @@ test('a prepared stage without a journal is preserved and cannot affect delivere
   assert.ok(fs.existsSync(f.files[0].source))
 })
 
-test('competing restarted processes cannot unlink a newly acquired lock while reclaiming stale ownership', async (t) => {
+test('restarted processes in competition cannot unlink a new lock while reclaiming stale ownership', async (t) => {
   const f = await fixture(t)
   await killedAt(f, 'new-install')
-  const script = `require(${JSON.stringify(require.resolve('../lib/delivery_transaction'))}).recoverDeliveries(${JSON.stringify(f.paths)}, {albumFile:${JSON.stringify(f.albumFile)}}).then(() => process.exit(0), (e) => {console.error(e.message); process.exit(3)})`
+  const script =
+    `require(${JSON.stringify(require.resolve('../lib/delivery_transaction'))})` +
+    `.recoverDeliveries(${JSON.stringify(f.paths)}, {albumFile:${JSON.stringify(f.albumFile)}}).then(() => ` +
+    'process.exit(0), (e) => {console.error(e.message); process.exit(3)})'
   const results = await Promise.allSettled(
     Array.from({ length: 6 }, () => runFile(process.execPath, ['-e', script], { timeout: 15000 })),
   )
@@ -1105,7 +1119,8 @@ test('a recovery beaten to the reclamation guard fails closed and keeps that gua
   await assert.rejects(recoverDeliveries(f.paths, { albumFile: f.albumFile }), (error) => {
     assert.equal(
       error.message,
-      `Delivery lock recovery is already in progress, or was interrupted. Preserve and inspect ${guard} before retrying.`,
+      'Delivery lock recovery is already in progress, or was interrupted. Preserve and inspect ' +
+        `${guard} before retrying.`,
     )
     assert.equal(error.recoveryLock, guard)
     return true
@@ -1160,7 +1175,7 @@ test('an edited reclamation guard cannot be removed as if it were still process-
   assert.ok(fs.existsSync(path.join(f.stage, 'journal.json')))
 })
 
-test('publication lock cleanup errors retain committed status and a later call clears its own stale owner', async (t) => {
+test('publication lock cleanup errors keep committed status and a later call clears its own stale owner', async (t) => {
   const f = await fixture(t),
     lock = path.join(path.dirname(f.paths.cache), '.delivery.lock'),
     unlink = fs.promises.unlink.bind(fs.promises)

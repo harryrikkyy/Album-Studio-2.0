@@ -45,7 +45,7 @@ function pdfObjects(bytes) {
   return { text, objects }
 }
 
-test('PDF images declare their exact embedded RGB ICC profiles, with correct xrefs and unchanged JPEG bytes', async () => {
+test('PDF images declare their exact embedded RGB ICC profiles, correct xrefs and unchanged JPEG bytes', async () => {
   const dir = tmpdir(),
     pages = [],
     expected = []
@@ -111,7 +111,7 @@ test('grey and CMYK profiles use matching ICCBased channel counts', async () => 
   )
 })
 
-test('invalid ICC chunk sequences, bounds, profiles and channel mismatches reject without replacing an existing PDF', async (t) => {
+test('bad ICC chunk sequences, bounds, profiles and channel counts are refused without replacing a PDF', async (t) => {
   const bytes = await jpeg(),
     icc = await profile('p3'),
     cut = Math.floor(icc.length / 2)
@@ -168,7 +168,10 @@ test('an unwritable destination rejects through the promise without an uncaught 
   const dir = tmpdir(),
     source = path.join(dir, 'input.jpg')
   fs.writeFileSync(source, await jpeg())
-  const script = `require(${JSON.stringify(require.resolve('../lib/pdf'))}).writeJpegPdf(process.argv[1], [{path:process.argv[2]}]).then(()=>process.exit(2)).catch(e=>{process.stdout.write(e.code || e.message);process.exit(0)})`
+  const script =
+    `require(${JSON.stringify(require.resolve('../lib/pdf'))}).writeJpegPdf(process.argv[1], ` +
+    '[{path:process.argv[2]}]).then(()=>process.exit(2)).catch(e=>{process.stdout.write(e.code || ' +
+    'e.message);process.exit(0)})'
   const result = spawnSync(process.execPath, ['-e', script, path.join(dir, 'absent', 'proof.pdf'), source], {
     encoding: 'utf8',
     timeout: 5000,

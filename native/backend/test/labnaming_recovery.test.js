@@ -228,7 +228,8 @@ fs.promises.copyFile = async (from, to, flags) => {
   await copy(from, to, flags)
   if (boundary === 'staged-copy') process.exit(23)
 }
-require(${JSON.stringify(modulePath)}).renameSheets(${JSON.stringify({ folder, ops })}).then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })
+require(${JSON.stringify(modulePath)}).renameSheets(${JSON.stringify({ folder, ops })}).then(() => process.exit(0),
+  (e) => { console.error(e); process.exit(1) })
 `
       await assert.rejects(runFile(process.execPath, ['-e', script]), (e) => e.code === 23)
       assert.ok(
@@ -312,7 +313,7 @@ test('a journal write failure reports the recovery record and leaves every sourc
   for (const name of ['A', 'B', 'C']) assert.equal(fs.readFileSync(p(`${name}.jpg`), 'utf8'), `original ${name}`)
 })
 
-test('folder-lock cleanup cannot hide a rename failure and a later operation can clear its own stale lock', async (t) => {
+test('folder-lock cleanup cannot hide a rename failure; a later operation can clear its own stale lock', async (t) => {
   const { folder, p, ops } = fixture(t)
   let failed = false
   injectMove(t, (from, to) => {

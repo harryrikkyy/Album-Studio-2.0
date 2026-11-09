@@ -295,7 +295,9 @@ test('a record with no machine is bound to this Mac, and the reread record is th
   assert.deepEqual(h.days, [LATER])
   assert.deepEqual(h.calls[1], {
     method: 'PATCH',
-    url: `https://firestore.googleapis.com${USER}?mask=machineId,machineName&currentDocument.updateTime=${encodeURIComponent(UPDATED)}`,
+    url:
+      `https://firestore.googleapis.com${USER}?mask=machineId,` +
+      `machineName&currentDocument.updateTime=${encodeURIComponent(UPDATED)}`,
     headers: { 'Content-Type': 'application/json', ...HEADERS },
     body: JSON.stringify({ fields: { machineId: field(MACHINE), machineName: field(os.hostname()) } }),
   })

@@ -48,10 +48,15 @@ async function interrupt(f, point) {
     digest: crypto.createHash('sha256').update(f.after).digest('hex'),
   }
   const code = `
-    const path=require('path'), ex=require(${JSON.stringify(exclusive)}), rename=ex.renameExclusive, p=JSON.parse(process.argv[1]);
-    ex.renameExclusive=async(from,to)=>{const r=await rename(from,to);if(path.basename(to)===(p.point==='capture'?'captured-0':'commit.json'))process.kill(process.pid,'SIGKILL');return r};
-    (async()=>{const files=require(${JSON.stringify(modulePath)}),lease=await require(${JSON.stringify(namespaces)}).acquirePublicationDirectories([p.target]);
-      await files.publishFiles({folder:path.dirname(p.target),entries:[{name:path.basename(p.target),source:p.source,sourceDigest:p.digest,before:await files.fingerprintFile(p.target)}]},lease);
+    const path=require('path'), ex=require(${JSON.stringify(exclusive)}), rename=ex.renameExclusive,
+      p=JSON.parse(process.argv[1]);
+    ex.renameExclusive=async(from,to)=>{const r=await rename(from,to);
+      if(path.basename(to)===(p.point==='capture'?'captured-0':'commit.json'))process.kill(process.pid,'SIGKILL');
+      return r};
+    (async()=>{const files=require(${JSON.stringify(modulePath)}),
+      lease=await require(${JSON.stringify(namespaces)}).acquirePublicationDirectories([p.target]);
+      await files.publishFiles({folder:path.dirname(p.target),entries:[{name:path.basename(p.target),source:p.source,
+        sourceDigest:p.digest,before:await files.fingerprintFile(p.target)}]},lease);
     })().then(()=>process.exit(2),e=>{console.error(e);process.exit(3)});
   `
   await new Promise((resolve, reject) => {
@@ -81,7 +86,7 @@ async function interrupt(f, point) {
 }
 for (const canonical of [false, true])
   for (const point of ['capture', 'commit'])
-    test(`output admission recovers a ${canonical ? 'canonical' : 'numbered'} native save killed at ${point}`, async (t) => {
+    test(`admission recovers a ${canonical ? 'canonical' : 'numbered'} native save killed at ${point}`, async (t) => {
       const f = fixture(t, canonical)
       await interrupt(f, point)
       await assert.rejects(readRenderCache(f.output), { code: 'PUBLICATION_RECOVERY_REQUIRED' })
@@ -124,11 +129,16 @@ test('native save admission refuses an interrupted render before trusting its sh
       spreads: { [spreadId]: { path: f.target, outputFolder: f.output, hash: 'fixture' } },
     },
   }
-  const code = `const path=require('path'),ex=require(${JSON.stringify(exclusive)}),rename=ex.renameExclusive,p=JSON.parse(process.argv[1]);
-    ex.renameExclusive=async(a,b)=>{const r=await rename(a,b);if(path.basename(b).startsWith('render-'))process.kill(process.pid,'SIGKILL');return r};
-    (async()=>{const project=await require(${JSON.stringify(locks)}).acquireProjectLease(p.albumFile),output=await require(${JSON.stringify(outputs)}).acquireOutputLease(p.outputFolder),renderer=require(${JSON.stringify(render)});
+  const code = `const path=require('path'),ex=require(${JSON.stringify(exclusive)}),rename=ex.renameExclusive,
+  p=JSON.parse(process.argv[1]);
+    ex.renameExclusive=async(a,b)=>{const r=await rename(a,b);
+      if(path.basename(b).startsWith('render-'))process.kill(process.pid,'SIGKILL');return r};
+    (async()=>{const project=await require(${JSON.stringify(locks)}).acquireProjectLease(p.albumFile),
+      output=await require(${JSON.stringify(outputs)}).acquireOutputLease(p.outputFolder),
+      renderer=require(${JSON.stringify(render)});
       p.sheetBefore=await renderer.fingerprintRenderFile(${JSON.stringify(f.target)});
-      await renderer.publishRender(p,{assertOwned:async()=>{await project.assertOwned();await output.assertOwned()},assertOutput:x=>output.assertFor(x)});
+      await renderer.publishRender(p,{assertOwned:async()=>{await project.assertOwned();
+        await output.assertOwned()},assertOutput:x=>output.assertFor(x)});
     })().then(()=>process.exit(2),e=>{console.error(e);process.exit(3)});`
   await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['-e', code, JSON.stringify(p)], { stdio: ['ignore', 'ignore', 'pipe'] })
@@ -221,7 +231,7 @@ test('a brand-new album with no output folder yet passes the settled checks', as
   await assertRendersSettled(missing)
   assert.equal(fs.existsSync(missing), false)
 })
-test("Finder's .DS_Store and AppleDouble files in publication records block neither reads nor album operations", async (t) => {
+test("Finder's .DS_Store and AppleDouble entries in publication records block no reads or operations", async (t) => {
   const f = fixture(t, false),
     metadata = path.join(f.output, '.album-studio-publications')
   fs.mkdirSync(metadata)
@@ -246,7 +256,7 @@ test('an entry Album Studio did not create in its publication records is named p
     plain,
   )
 })
-test('repeated album operations after a native save add no lock records inside the private .album-studio folder', async (t) => {
+test('album operations repeated after a native save add no lock records in the .album-studio folder', async (t) => {
   const f = fixture(t, true),
     { acquirePublicationDirectories } = require('../lib/namespace_lock'),
     files = require('../lib/file_publication')

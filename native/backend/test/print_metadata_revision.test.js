@@ -81,7 +81,7 @@ async function fixture(t, width = 1200) {
   )
   return { root, albumPath, album, workspace, output, photo, template, sheet }
 }
-test('delivery cannot validate a transient taller PSD header then upsample the restored low-resolution sheet', async (t) => {
+test('delivery cannot validate a transient taller PSD header, then upsample the restored low-res sheet', async (t) => {
   const f = await fixture(t),
     settings = require('../lib/print_settings'),
     dimensions = settings.psdDimensions

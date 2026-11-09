@@ -54,7 +54,7 @@ test('template canvas changes invalidate the catalogue despite preserved file an
   fs.utimesSync(folder, dirStamp.atime, dirStamp.mtime)
   assert.equal((await listTemplates([folder]))[0].width, 900)
 })
-test('nested collection additions and removals invalidate without waiting for the top directory timestamp', async (t) => {
+test('nested collection additions and removals invalidate without waiting for the top folder timestamp', async (t) => {
   const folder = root(t),
     nested = path.join(folder, 'Nested')
   fs.mkdirSync(nested)
@@ -137,7 +137,7 @@ test('album photo dimensions refresh after in-place thumbnail edits with unchang
   assert.equal((await openAlbum({ path: f.proj })).photos.img_My_Shoot_A1_jpg.width, 266)
 })
 
-test('album hydration skips unused canvas reads while still observing nested template additions and removals', async (t) => {
+test('album hydration skips unused canvas reads yet still sees nested template additions and removals', async (t) => {
   const f = makeProject()
   t.after(() => fs.rmSync(f.root, { recursive: true, force: true }))
   const { openAlbum } = require('../lib/album'),

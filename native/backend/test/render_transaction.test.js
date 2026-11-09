@@ -249,9 +249,13 @@ const fs=require('fs'),path=require('path'),crypto=require('crypto');
 const modulePath=process.argv[1],p=JSON.parse(fs.readFileSync(process.argv[2])),at=process.argv[3];
 const exclusive=require(path.join(path.dirname(modulePath),'exclusive_rename')),rename=exclusive.renameExclusive;
 exclusive.renameExclusive=async(from,to)=>{await rename(from,to);const b=path.basename(to);
-const hit=at==='journal'&&/^render-[a-f0-9-]{36}$/.test(b)||at==='sheet-captured'&&b==='captured-sheet'||at==='sheet-installed'&&to===p.cacheNext.spreads[p.spreadId].path||at==='cache-captured'&&b==='captured-cache'||at==='cache-installed'&&to===path.join(p.outputFolder,'.album-studio','render-cache.json')||at==='commit'&&b==='commit.json'||at==='history'&&path.basename(path.dirname(to))==='render-history';
+const hit=at==='journal'&&/^render-[a-f0-9-]{36}$/.test(b)||at==='sheet-captured'&&b==='captured-sheet'
+  ||at==='sheet-installed'&&to===p.cacheNext.spreads[p.spreadId].path||at==='cache-captured'&&b==='captured-cache'
+  ||at==='cache-installed'&&to===path.join(p.outputFolder,'.album-studio','render-cache.json')
+  ||at==='commit'&&b==='commit.json'||at==='history'&&path.basename(path.dirname(to))==='render-history';
 if(hit){process.send({checkpoint:at},()=>process.kill(process.pid,'SIGKILL'));await new Promise(()=>{})}};
-require(modulePath).publishRender(p,{assertOwned:async()=>{},assertOutput:async()=>{}}).then(()=>process.exit(3),e=>{process.send({error:e.stack});process.exit(4)});
+require(modulePath).publishRender(p,{assertOwned:async()=>{},assertOutput:async()=>{}}).then(()=>process.exit(3),e=>{
+  process.send({error:e.stack});process.exit(4)});
 `
 async function killed(f, p, at) {
   const config = path.join(f.root, `input-${at}.json`)
@@ -682,12 +686,15 @@ test('a helper error after a completed exact move is reconciled without duplicat
 })
 
 const recoveryCrash = `
-const fs=require('fs'),path=require('path');const mod=process.argv[1],p=JSON.parse(fs.readFileSync(process.argv[2])),at=process.argv[3];
+const fs=require('fs'),path=require('path');const mod=process.argv[1],p=JSON.parse(fs.readFileSync(process.argv[2])),
+  at=process.argv[3];
 const exclusive=require(path.join(path.dirname(mod),'exclusive_rename')),rename=exclusive.renameExclusive;
 exclusive.renameExclusive=async(from,to)=>{await rename(from,to);const b=path.basename(to);
-const hit=at==='cache-discard'&&b==='discard-cache'||at==='sheet-discard'&&b==='discard-sheet'||at==='cache-restored'&&b==='render-cache.json'||at==='sheet-restored'&&b===p.spreadId+'.psd';
+const hit=at==='cache-discard'&&b==='discard-cache'||at==='sheet-discard'&&b==='discard-sheet'
+  ||at==='cache-restored'&&b==='render-cache.json'||at==='sheet-restored'&&b===p.spreadId+'.psd';
 if(hit){process.send({checkpoint:at},()=>process.kill(process.pid,'SIGKILL'));await new Promise(()=>{})}};
-require(mod).recoverRenders(p,{assertOwned:async()=>{},assertOutput:async()=>{}}).then(()=>process.exit(3),e=>{process.send({error:e.stack});process.exit(4)});
+require(mod).recoverRenders(p,{assertOwned:async()=>{},assertOutput:async()=>{}}).then(()=>process.exit(3),e=>{
+  process.send({error:e.stack});process.exit(4)});
 `
 for (const at of ['cache-discard', 'cache-restored', 'sheet-discard', 'sheet-restored']) {
   test(`SIGKILL during recovery at ${at} can be recovered again without losing either prior revision`, async (t) => {
@@ -944,7 +951,7 @@ test('the additive commit-node field keeps older version-one committed journals 
   assert.equal(pending(f).length, 0)
 })
 
-test('a stopped job whose rollback meets a manual edit reports recovery required instead of claiming restoration', async (t) => {
+test('a stopped job whose rollback meets a manual edit reports recovery required, not a restoration', async (t) => {
   const { publishRender } = require(modulePath),
     f = fixture(t),
     p = await input(f),
@@ -1139,7 +1146,7 @@ test('a render whose stage move fails its sync is rolled back and reported as re
   assert.deepEqual(pending(f), [])
 })
 
-test('a render whose commit marker move fails its sync is reported as committed, for the caller to record', async (t) => {
+test('a render whose commit marker move fails its sync is reported committed, for the caller to record', async (t) => {
   const { publishRender } = require(modulePath),
     f = fixture(t),
     p = await input(f)

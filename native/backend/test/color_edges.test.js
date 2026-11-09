@@ -72,17 +72,21 @@ test('an explicit real tagged black compatibility composite needs no engine fall
 })
 
 for (const withComposite of [false, true]) {
-  test(`a declared absent real composite uses actual layer pixels (${withComposite ? 'non-black placeholder' : 'black placeholder'})`, async () => {
-    const input = path.join(tmpdir(), 'absent.psd'),
-      profile = await f.icc('p3'),
-      pixels = f.rgbPixels()
-    f.taggedPsd8(input, profile, pixels, {
-      realMerged: false,
-      withComposite,
-      compositePixels: f.rgbPixels([240, 230, 20, 255]),
-    })
-    await compare(input, await oracle(f.taggedPng(pixels, 4, 8, profile)))
-  })
+  test(
+    'a declared absent real composite uses actual layer pixels ' +
+      `(${withComposite ? 'non-black placeholder' : 'black placeholder'})`,
+    async () => {
+      const input = path.join(tmpdir(), 'absent.psd'),
+        profile = await f.icc('p3'),
+        pixels = f.rgbPixels()
+      f.taggedPsd8(input, profile, pixels, {
+        realMerged: false,
+        withComposite,
+        compositePixels: f.rgbPixels([240, 230, 20, 255]),
+      })
+      await compare(input, await oracle(f.taggedPng(pixels, 4, 8, profile)))
+    },
+  )
 }
 
 test('a 16-bit tagged RGB PSD matches independently encoded 16-bit PNG patches', async () => {
@@ -107,7 +111,7 @@ test('a tagged CMYK PSD matches an independent direct-ink TIFF oracle', async ()
 for (const version of [1, 2])
   for (const depth of [8, 16])
     for (const compression of [0, 1, 2, 3]) {
-      test(`native CMYK ${version === 1 ? 'PSD' : 'PSB'} ${depth}-bit compression ${compression} preserves ink samples and colour`, async () => {
+      test(`CMYK ${version === 1 ? 'PSD' : 'PSB'} ${depth}-bit compression ${compression} keeps its inks`, async () => {
         const profile = await f.icc('cmyk'),
           input = path.join(tmpdir(), 'native.psd'),
           maximum = depth === 8 ? 255 : 65535
@@ -141,7 +145,7 @@ for (const depth of [8, 16]) {
   })
 }
 
-test('CMYK missing composites, extra inks, mismatched profiles and malformed planes fail without delivering a substitute', async (t) => {
+test('CMYK missing composites, extra inks, wrong profiles and bad planes fail without a substitute', async (t) => {
   const profile = await f.icc('cmyk'),
     values = Buffer.alloc(f.W * f.H * 4, 64)
   for (const [name, make] of [

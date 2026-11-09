@@ -105,7 +105,8 @@ test('a staged document that cannot be closed keeps its stage, alone or after a 
       { ...error, recoveryStage: undefined },
       {
         message: short
-          ? 'The native publication input ended before the declared bytes arrived. Closing the staged file also failed: injected close failure'
+          ? 'The native publication input ended before the declared bytes arrived. Closing the staged file also ' +
+            'failed: injected close failure'
           : 'injected close failure',
         code: short ? 'PUBLICATION_PROTOCOL' : 'EIO',
         recoveryStage: undefined,
@@ -174,7 +175,8 @@ test('a namespace release failure is reported after a commit, or appended to an 
         { ...error, recoveryStage: undefined },
         {
           message:
-            'The native document bytes did not match their declared SHA-256. Namespace release also failed: injected release failure',
+            'The native document bytes did not match their declared SHA-256. Namespace release also failed: ' +
+            'injected release failure',
           code: 'PUBLICATION_PROTOCOL',
           recoveryStage: undefined,
         },

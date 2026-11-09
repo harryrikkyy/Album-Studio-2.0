@@ -134,13 +134,17 @@ test('oversized RGB is rejected before ag-psd allocation or engine fallback', ()
   const script = `
     const fs = require('fs'), os = require('os'), path = require('path'), ag = require('ag-psd');
     const init = ag.initializeCanvas.bind(ag); let attempted = 0;
-    Object.defineProperty(ag, 'initializeCanvas', { configurable: true, value: factory => init(factory, (w,h) => { attempted = w*h*4; throw Error('allocation sentinel'); }) });
+    Object.defineProperty(ag, 'initializeCanvas', { configurable: true, value: factory => init(factory, (w,h) => {
+      attempted = w*h*4; throw Error('allocation sentinel'); }) });
     process.env.ALBUM_STUDIO_PHOTOCRAFT_CLI = '/definitely/missing/photocraft';
     const { psdPixels } = require('./native/backend/lib/color');
     const buf = Buffer.alloc(40); buf.write('8BPS'); buf.writeUInt16BE(1,4); buf.writeUInt16BE(3,12);
     buf.writeUInt32BE(15000,14); buf.writeUInt32BE(15000,18); buf.writeUInt16BE(8,22); buf.writeUInt16BE(3,24);
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(),'as-bounded-rgb-')), file = path.join(dir,'oversized.psd'); fs.writeFileSync(file,buf);
-    psdPixels(file).then(() => console.log(JSON.stringify({ attempted, error: null })), e => console.log(JSON.stringify({ attempted, error: e.message }))).finally(() => fs.rmSync(dir,{recursive:true,force:true}));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(),'as-bounded-rgb-')), file = path.join(dir,'oversized.psd');
+      fs.writeFileSync(file,buf);
+    psdPixels(file).then(() => console.log(JSON.stringify({ attempted, error: null })),
+      e => console.log(JSON.stringify({ attempted, error: e.message }))).finally(() => fs.rmSync(dir,{recursive:true,
+      force:true}));
   `
   const result = JSON.parse(
     execFileSync(process.execPath, ['-e', script], {

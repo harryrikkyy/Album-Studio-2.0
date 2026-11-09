@@ -56,7 +56,9 @@ test('independent Poppler rendering matches perceptual ICC proof colours and pag
   assert.equal(
     result.status,
     0,
-    `Poppler pdftoppm is required for PDF colour verification. Install it with brew install poppler (macOS) or apt-get install poppler-utils (Linux), or set ALBUM_STUDIO_PDFTOPPM to its executable: ${result.error || result.stderr}`,
+    'Poppler pdftoppm is required for PDF colour verification. Install it with brew install poppler (macOS) or ' +
+      'apt-get install poppler-utils (Linux), or set ALBUM_STUDIO_PDFTOPPM to its executable: ' +
+      `${result.error || result.stderr}`,
   )
   const version = spawnSync(renderer, ['-v'], { encoding: 'utf8', timeout: 5000 })
   const evidence = {

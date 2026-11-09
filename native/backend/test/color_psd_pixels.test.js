@@ -21,15 +21,18 @@ const { merged, layerSection, psd, resource } = require('./psd_builder')
 const realStage = require('../lib/private_stage')
 
 const E = (detail) =>
-  `The sheet composite cannot be delivered safely (${detail}). Save a real compatibility composite, or convert and save an 8-bit RGB sheet in the editor.`
+  `The sheet composite cannot be delivered safely (${detail}). Save a real compatibility composite, or convert and ` +
+  'save an 8-bit RGB sheet in the editor.'
 const C = (detail) =>
   `The CMYK sheet cannot be delivered safely (${detail}). Save a real compatibility composite with its CMYK profile, ` +
   'or convert and save an 8-bit RGB sheet in the editor.'
 const POLICY = E(
-  'source file is 2 GiB or larger, past the source-reading policy; save a smaller compatibility sheet or template in the editor',
+  'source file is 2 GiB or larger, past the source-reading policy; save a smaller compatibility sheet or ' +
+    'template in the editor',
 )
 const NOT_RETAINED =
-  'The editor render did not retain a verifiable colour profile. Save an 8-bit RGB sheet with its compatibility composite before delivery.'
+  'The editor render did not retain a verifiable colour profile. Save an 8-bit RGB sheet with its compatibility ' +
+  'composite before delivery.'
 
 // What the fake engine does on this run, and what it saw. Each test sets it through `route`.
 let engine = null

@@ -76,7 +76,7 @@ test('a project changed after reading is preserved and rejects the obsolete edit
   assert.deepEqual(fs.readFileSync(file), manual)
 })
 
-test('a change during preliminary validation is read as the current revision without losing external fields', async (t) => {
+test('a change during preliminary validation is read as the current revision, keeping external fields', async (t) => {
   const { file, proj } = fixture(t),
     data = JSON.parse(fs.readFileSync(file)),
     open = fs.promises.open

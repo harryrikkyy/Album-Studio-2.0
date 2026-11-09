@@ -46,7 +46,8 @@ function history(f) {
 }
 function killAt(f, p, point) {
   const code = `
-    const fs = require('fs'), path = require('path'), ex = require(${JSON.stringify(exclusivePath)}), move = ex.renameExclusive;
+    const fs = require('fs'), path = require('path'), ex = require(${JSON.stringify(exclusivePath)}),
+      move = ex.renameExclusive;
     const p = JSON.parse(process.argv[1]), point = process.argv[2];
     ex.renameExclusive = async (from, to) => {
       const r = await move(from, to);
@@ -360,7 +361,8 @@ test('a batch hashes each retained file once, so its reads per byte do not grow 
       const reads = (await payloadBytesRead(t, () => publishFiles({ folder, entries }, caps))) / (count * size)
       assert.ok(
         reads <= budget,
-        `a ${repeated ? 'repeated' : 'first'} ${count}-file publication read each byte ${reads} times; the budget is ${budget}`,
+        `a ${repeated ? 'repeated' : 'first'} ${count}-file publication read each byte ${reads} times; ` +
+          `the budget is ${budget}`,
       )
       for (const entry of entries) assert.equal(sha(fs.readFileSync(path.join(folder, entry.name))), entry.sourceDigest)
     }

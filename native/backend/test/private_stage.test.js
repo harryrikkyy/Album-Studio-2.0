@@ -161,7 +161,10 @@ test('retention caps apply through aliases in a separate real process', async (t
   fs.writeFileSync(file, 'known')
   await stage.register(file)
   await stage.cleanup()
-  const script = `require(${JSON.stringify(require.resolve('../lib/private_stage'))}).createPrivateStage(process.argv[1], '.source-', {maxHistoryStages:1}).then(()=>process.exit(2),e=>{process.stdout.write(e.code);process.exit(e.code==='PRIVATE_STAGE_BUDGET'?0:3)})`
+  const script =
+    `require(${JSON.stringify(require.resolve('../lib/private_stage'))}).createPrivateStage(process.argv[1], ` +
+    `'.source-', {maxHistoryStages:1}).then(()=>process.exit(2),e=>{process.stdout.write(e.code);` +
+    `process.exit(e.code==='PRIVATE_STAGE_BUDGET'?0:3)})`
   const child = spawnSync(process.execPath, ['-e', script, alias], { encoding: 'utf8', timeout: 10000 })
   assert.equal(child.status, 0, child.stderr)
   assert.equal(child.stdout, 'PRIVATE_STAGE_BUDGET')

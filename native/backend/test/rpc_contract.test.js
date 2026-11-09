@@ -36,7 +36,7 @@ test('null, primitive and malformed envelopes cannot crash dispatch or invoke bu
   assert.equal(f.replies.length, 1)
   assert.equal(f.replies[0].code, 'CONTRACT_INVALID')
 })
-test('valid method parameters and results are enforced at the dispatcher, with unsupported results reported after completion', async () => {
+test('the dispatcher enforces parameters and results, reporting unsupported results after completion', async () => {
   const f = fixture({ registry: { 'system.ping': async (p) => ({ pong: p.n, extra: true }) } })
   await f.dispatch(JSON.stringify({ id: 1, method: 'system.ping', params: { n: 4 } }))
   assert.equal(f.replies[0].ok, false)
@@ -191,7 +191,7 @@ test('the real stdio server survives malformed and oversized requests and flushe
   assert.equal(replies.find((reply) => reply.id === 3).result.pong, 'final without newline')
   assert.match(diagnostic, /byte limit/)
 })
-test('a broken output channel stops admission and terminates visibly instead of reporting successful delivery', async (t) => {
+test('a broken output channel stops admission and terminates visibly instead of reporting delivery', async (t) => {
   const root = tmpdir()
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const child = spawn(process.execPath, [path.join(__dirname, '../server.js')], {

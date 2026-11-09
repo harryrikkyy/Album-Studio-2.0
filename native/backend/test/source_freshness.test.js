@@ -15,7 +15,7 @@ function replacePreservingStamp(file, bytes) {
   fs.utimesSync(file, st.atime, st.mtime)
 }
 
-test('spread input evidence changes when source and template bytes change with the same size and timestamps', async (t) => {
+test('spread input evidence changes when source and template bytes change at equal size and timestamps', async (t) => {
   const dir = tmpdir(),
     photo = path.join(dir, 'photo.bin'),
     tpl = path.join(dir, 'template.bin')

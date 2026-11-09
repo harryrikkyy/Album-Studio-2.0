@@ -51,7 +51,9 @@ test('another real process cannot clear active snapshots through a cache-root al
   fs.mkdirSync(cache.cacheRoot(), { recursive: true })
   fs.symlinkSync(cache.cacheRoot(), alias)
   await raw.consumeSnapshot(f.source, key, path.join(cache.cacheRoot(), 'raw-previews'), async (frozen) => {
-    const script = `require(${JSON.stringify(require.resolve('../lib/storage'))}).clearStorage({ids:['raw-previews']}).then(()=>process.exit(2),e=>{process.stdout.write(e.code);process.exit(e.code==='CACHE_CLEAR_PRESERVED'?0:3)})`
+    const script =
+      `require(${JSON.stringify(require.resolve('../lib/storage'))}).clearStorage({ids:['raw-previews']}).then(()=>` +
+      `process.exit(2),e=>{process.stdout.write(e.code);process.exit(e.code==='CACHE_CLEAR_PRESERVED'?0:3)})`
     const child = spawnSync(process.execPath, ['-e', script], {
       encoding: 'utf8',
       timeout: 10000,

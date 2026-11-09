@@ -21,7 +21,10 @@ function fixture(t, data) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   return { root, file }
 }
-const childScript = `const {openAlbum}=require(process.argv[1]);openAlbum({path:process.argv[2]}).then(a=>{process.send({accepted:true,spreads:a.spreads.length});process.exit(0)},e=>{process.send({rejected:true,message:e.message,code:e.code});process.exit(0)});`
+const childScript =
+  'const {openAlbum}=require(process.argv[1]);openAlbum({path:process.argv[2]}).then(a=>' +
+  '{process.send({accepted:true,spreads:a.spreads.length});process.exit(0)},e=>{process.send({rejected:true,' +
+  'message:e.message,code:e.code});process.exit(0)});'
 for (const count of ['Infinity', '1e309', '9007199254740991', 2.5])
   test(`ordinary album open rejects unsafe count ${count} within a bounded subprocess`, async (t) => {
     const d = valid()
@@ -178,7 +181,9 @@ test('a future version is refused before identity mutation or source-folder scan
 test('direct spread identity materialization shares the finite page guard', () => {
   const d = valid()
   d.totalActivePages = 'Infinity'
-  const source = `const {ensureSpreadIds}=require(process.argv[1]);try{ensureSpreadIds(JSON.parse(process.argv[2]));process.exit(3)}catch(e){process.stdout.write(e.message);process.exit(0)}`
+  const source =
+    'const {ensureSpreadIds}=require(process.argv[1]);try{ensureSpreadIds(JSON.parse(process.argv[2]));' +
+    'process.exit(3)}catch(e){process.stdout.write(e.message);process.exit(0)}'
   const { spawnSync } = require('child_process'),
     r = spawnSync(
       process.execPath,
@@ -230,7 +235,7 @@ test('finite limits reject oversized folder/photo/page collections with recovera
   assert.throws(() => validateProject(pages), /page|spread|limit/i)
 })
 
-test('ordinary catalogue reopening observes in-place thumbnail dimensions even with preserved file/directory stamps', async (t) => {
+test('reopening the catalogue sees in-place thumbnail dimensions even with preserved file/folder stamps', async (t) => {
   const f = makeProject()
   t.after(() => fs.rmSync(f.root, { recursive: true, force: true }))
   const file = path.join(f.proj, 'project.json'),

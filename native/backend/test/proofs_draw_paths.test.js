@@ -547,7 +547,8 @@ test('a page with no overlays of its own hands over an empty list', async () => 
 
 test('overlays are drawn over the photos', async () => {
   const svg =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60"><rect x="30" y="20" width="20" height="20" fill="#0000ff"/></svg>'
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60"><rect x="30" y="20" width="20" height="20" ' +
+    'fill="#0000ff"/></svg>'
   const { page } = await drawn({ svg })
   looksLike(page.at(INSIDE), BLUE)
   looksLike(page.at([25, 15]), RED)

@@ -55,7 +55,7 @@ function oldAliases(f) {
   return { d, primary, alias, root, aliasRoot }
 }
 
-test('new registry canonicalizes two logical source aliases into one photo pool and preserves exact legacy references', async (t) => {
+test('the new registry merges two logical source aliases into one photo pool, keeping legacy references', async (t) => {
   const f = fixture(t),
     d = f.read()
   d.workspace.imageTokens.push(f.alias)
@@ -125,7 +125,7 @@ test('conflicting unregistered legacy alias adjustments and page references are 
   assert.ok(a.identityConflicts.some((c) => c.reason === 'conflicting-alias-adjustment'))
 })
 
-test('a newly selected alias with multiple historical owners stays unresolved until an original root is chosen', async (t) => {
+test('a new alias with several historical owners stays unresolved until an original root is chosen', async (t) => {
   const f = fixture(t),
     old = oldAliases(f),
     third = path.join(f.root, 'ThirdAlias')

@@ -35,7 +35,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const msg = JSON.parse(line)
   if (msg.method === 'stall') return
   if (msg.method === 'exit') { process.stderr.write('fixture engine stopped\\n'); process.exit(7) }
-  if (msg.method === 'fail') { process.stdout.write(JSON.stringify({ id: msg.id, ok: false, error: 'bad command' }) + '\\n'); return }
+  if (msg.method === 'fail') { process.stdout.write(JSON.stringify({ id: msg.id, ok: false,
+    error: 'bad command' }) + '\\n'); return }
   process.stdout.write(JSON.stringify({ id: msg.id, ok: true, result: msg.params }) + '\\n')
 })
 `,

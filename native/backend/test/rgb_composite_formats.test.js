@@ -46,7 +46,7 @@ async function compare(file, values, channels, depth, profile) {
 for (const version of [1, 2])
   for (const depth of [8, 16])
     for (const compression of [0, 1, 2, 3]) {
-      test(`RGB ${version === 1 ? 'PSD' : 'PSB'} ${depth}-bit compression ${compression} matches direct source PNG`, async () => {
+      test(`RGB ${version === 1 ? 'PSD' : 'PSB'} ${depth}-bit compression ${compression} matches its PNG`, async () => {
         const file = path.join(tmpdir(), 'native-rgb.psd'),
           profile = f.adobeCompatibleProfile(),
           maximum = depth === 8 ? 255 : 65535
@@ -67,7 +67,7 @@ for (const version of [1, 2])
         }
       })
 
-      test(`RGB ${version === 1 ? 'PSD' : 'PSB'} ${depth}-bit compression ${compression} un-mattes declared transparency`, async () => {
+      test(`RGB ${version === 1 ? 'PSD' : 'PSB'} ${depth}-bit compression ${compression} un-mattes alpha`, async () => {
         const file = path.join(tmpdir(), 'native-alpha.psd'),
           profile = f.adobeCompatibleProfile(),
           maximum = depth === 8 ? 255 : 65535

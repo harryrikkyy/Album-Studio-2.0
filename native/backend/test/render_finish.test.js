@@ -133,7 +133,7 @@ function failingRelease(t, which, attempts) {
   }
 }
 
-test('engine close errors retain committed results and exact per-sheet counts after success, partial failure and cancellation', async (t) => {
+test('engine close errors keep committed results and per-sheet counts after success, failure and cancel', async (t) => {
   for (const scenario of ['saved', 'partial-failure', 'cancelled-after-save'])
     await t.test(scenario, async (tt) => {
       const f = await fixture(tt, {
@@ -164,7 +164,7 @@ test('engine close errors retain committed results and exact per-sheet counts af
     })
 })
 
-test('lease release errors retain saved-sheet results without inventing a failed sheet and attempt every release', async (t) => {
+test('lease release errors keep saved-sheet results, invent no failed sheet and attempt every release', async (t) => {
   for (const which of [['outputs'], ['project'], ['outputs', 'project']])
     await t.test(which.join('+'), async (tt) => {
       const f = await fixture(tt),
@@ -200,7 +200,7 @@ test('engine and release finishing errors combine while a committed sheet stays 
   await assertReleased(f)
 })
 
-test('a release error after stopping before work preserves cancellation without reporting a failed sheet', async (t) => {
+test('a release error after stopping before work keeps the cancellation and reports no failed sheet', async (t) => {
   const f = await fixture(t, { spreads: 2 }),
     attempts = []
   const { result } = await render(f, (event) => {

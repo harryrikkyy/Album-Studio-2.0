@@ -62,7 +62,7 @@ test('scores from the older mutable-input pipeline are retained but never reused
   assert.deepEqual(fs.readFileSync(legacy), bytes)
 })
 
-test('picks changes its content evidence even when original and thumbnail-directory timestamps stay equal', async (t) => {
+test('picks changes its content evidence even when original and thumbnail-folder timestamps stay equal', async (t) => {
   const { folder } = fixture(t),
     source = path.join(folder, 'Photo.png'),
     [white, black] = await buffers(['#f0f0f0', '#020202'])

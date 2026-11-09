@@ -204,7 +204,7 @@ test('embedded RAW preview content and orientation refresh under a preserved sta
   assert.ok(fs.existsSync(first.file))
 })
 
-test('adjustment baking invalidates same-size, preserved-stamp sources without replacing old cache copies', async (t) => {
+test('adjustment baking invalidates same-size, same-stamp sources without replacing old cached copies', async (t) => {
   const dir = directory(t),
     source = path.join(dir, 'Photo.png'),
     [a, b] = await images(),

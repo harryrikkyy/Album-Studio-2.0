@@ -620,7 +620,8 @@ for (const [field, change] of [
 // ── the proof, after the commit ─────────────────────────────────────────────
 
 const unrefreshed = (reason) =>
-  `The print sheet is saved, but its preview could not be refreshed: ${reason} Refresh previews after resolving this problem.`
+  `The print sheet is saved, but its preview could not be refreshed: ${reason} Refresh previews after ` +
+  'resolving this problem.'
 
 const proofFailed = async (reason, answers) => {
   const h = await finished(answers, { spreads: [spread(1), spread(2)] })

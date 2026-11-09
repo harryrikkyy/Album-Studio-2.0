@@ -56,7 +56,8 @@ process.on('message',async message=>{
  try {await jobs.releaseJob(lease);clearTimeout(deadline);process.send({type:'released'});process.disconnect()}
  catch(error){console.error(error.message);process.exit(92)}
 })
-;(async()=>{lease=await jobs.reserveJob('render',${JSON.stringify(album)});process.send({type:'held'})})().catch(error=>{console.error(error.message);process.exit(93)})
+;(async()=>{lease=await jobs.reserveJob('render',${JSON.stringify(album)});
+  process.send({type:'held'})})().catch(error=>{console.error(error.message);process.exit(93)})
 `
   const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] })
   let stderr = '',
@@ -204,7 +205,10 @@ test('folder, project-file and symlink aliases share one undo and redo history',
 test('an external project edit invalidates in-memory undo and redo without replacing the child revision', async (t) => {
   const f = fixture(t)
   await updateAlbum({ album: f.proj, ops: [{ op: 'clearSpread', n: 1 }] })
-  const script = `require(${JSON.stringify(require.resolve('../lib/project'))}).updateAlbum(${JSON.stringify({ album: f.aliases[3], ops: [{ op: 'insertSpread' }] })}).then(()=>process.exit(0),error=>{console.error(error.message);process.exit(2)})`
+  const script =
+    `require(${JSON.stringify(require.resolve('../lib/project'))})` +
+    `.updateAlbum(${JSON.stringify({ album: f.aliases[3], ops: [{ op: 'insertSpread' }] })}).then(()=>process.exit(0)` +
+    ',error=>{console.error(error.message);process.exit(2)})'
   await runFile(process.execPath, ['-e', script], { timeout: 5000 })
   const childRevision = fs.readFileSync(f.file)
   const undone = await undo({ album: f.proj })

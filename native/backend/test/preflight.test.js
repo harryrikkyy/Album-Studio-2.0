@@ -7,7 +7,7 @@ const path = require('path')
 const ag = require('ag-psd')
 const { pixels, frame, fixture, codes, run } = require('./preflight_fixture')
 
-test('real original pixels and PSD geometry pass with an explicit fallback policy and unverified lab warning', async (t) => {
+test('real pixels and PSD geometry pass with an explicit fallback policy and an unverified-lab warning', async (t) => {
   const f = await fixture(t)
   const before = JSON.stringify([f.album, f.workspace])
   const bytes = fs.readFileSync(f.original)

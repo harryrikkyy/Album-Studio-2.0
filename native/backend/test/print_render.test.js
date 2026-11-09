@@ -171,7 +171,7 @@ test('unreasonable canvas requests are rejected before allocating pixels', () =>
   }
 })
 
-test('render and delivery agree on print intent, rerender for higher resolution and preserve adequate sheets', async (t) => {
+test('render and delivery agree on print intent, rerender for more resolution and keep adequate sheets', async (t) => {
   const f = await fixture(t)
   let result = await render({ album: f.album, size: 'print', heightInches: 1, ppi: 300 })
   assert.equal(result.failed, 0, JSON.stringify(result))

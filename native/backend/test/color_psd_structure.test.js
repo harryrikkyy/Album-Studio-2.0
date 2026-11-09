@@ -15,7 +15,8 @@ const { compositeMetadata, compositePlanes } = loadPrivate('../lib/color.js', {
 }).__private
 
 const E = (detail) =>
-  `The sheet composite cannot be delivered safely (${detail}). Save a real compatibility composite, or convert and save an 8-bit RGB sheet in the editor.`
+  `The sheet composite cannot be delivered safely (${detail}). Save a real compatibility composite, or convert and ` +
+  'save an 8-bit RGB sheet in the editor.'
 const C = (detail) =>
   `The CMYK sheet cannot be delivered safely (${detail}). Save a real compatibility composite with its CMYK profile, ` +
   'or convert and save an 8-bit RGB sheet in the editor.'

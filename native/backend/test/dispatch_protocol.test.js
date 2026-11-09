@@ -16,7 +16,8 @@ const PING = 'system.ping'
 const line = (id, method = PING, params) => JSON.stringify({ id, method, params })
 const pong = { pong: null, node: 'test' }
 const COMPLETED =
-  'The operation completed, but its reply did not match the supported format. Reopen the album to verify its state before retrying.'
+  'The operation completed, but its reply did not match the supported format. Reopen the album to verify its ' +
+  'state before retrying.'
 const BAD_INPUT = 'backend: ignored invalid JSON protocol input\n'
 const NO_ID = 'backend: ignored malformed request without a valid reply id\n'
 

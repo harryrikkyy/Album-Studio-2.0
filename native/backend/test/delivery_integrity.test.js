@@ -152,7 +152,7 @@ test('same-size/preserved-time manual sheet changes invalidate delivery readines
   assert.equal((await run({ album: proj })).failed, 0)
 })
 
-test('historical stamp-only render records retain their files but cannot claim current production content', async () => {
+test('historical stamp-only render records keep their files but cannot claim current production content', async () => {
   const { proj, out } = await fixture(),
     file = path.join(out, '.album-studio', 'render-cache.json')
   const cache = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -192,7 +192,7 @@ test('PDF-only export refuses stale review JPEGs and preserves the previous PDF'
   assert.deepEqual(fs.readFileSync(before.pdf.path), pdfBytes)
 })
 
-test('preserved-size and timestamp JPEG edits invalidate readiness and cannot be overwritten as owned output', async () => {
+test('JPEG edits that keep size and timestamp invalidate readiness and are not overwritten as owned', async () => {
   const { proj } = await fixture(),
     previous = await run({ album: proj })
   const file = path.join(proj, 'JPEG-Low-Res', 'Page_001.jpg'),

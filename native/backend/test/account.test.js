@@ -44,7 +44,10 @@ function signedFields(expiresOn, activatedOn = new Date().toISOString()) {
   return { licExpiresOn: field(expiresOn), licActivatedOn: field(activatedOn), sig: field(sig) }
 }
 
-/** Google's token endpoint. PKCE: a code is redeemed only with the verifier behind the challenge the browser was given. */
+/**
+ * Google's token endpoint. PKCE: a code is redeemed only with the verifier behind the challenge
+ * the browser was given.
+ */
 async function fakeToken(init, reply) {
   if (tokenHook) await tokenHook()
   const p = new URLSearchParams(init.body)

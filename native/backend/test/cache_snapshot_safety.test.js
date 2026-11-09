@@ -166,7 +166,7 @@ test('a retention helper timeout after a completed move reports the exact existi
   assert.equal(fs.readFileSync(f.file, 'utf8'), 'original verified source')
 })
 
-test('an occupied original name after a timed-out retention move preserves both current and retained files', async (t) => {
+test('a taken original name after a timed-out retention move preserves both current and retained files', async (t) => {
   const f = fixture(t),
     exclusive = require('../lib/exclusive_rename'),
     rename = exclusive.renameExclusive,

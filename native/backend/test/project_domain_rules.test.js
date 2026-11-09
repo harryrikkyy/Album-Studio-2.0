@@ -47,7 +47,8 @@ function refused(run, field, detail, code = 'PROJECT_INVALID') {
   assert.throws(run, (error) => {
     assert.equal(
       error.message,
-      `Invalid project ${field}: ${detail}. Preserve the original project and correct this field or restore its backup before retrying.`,
+      `Invalid project ${field}: ${detail}. Preserve the original project and correct this field or restore its ` +
+        'backup before retrying.',
     )
     assert.equal(error.code, code)
     assert.equal(error.field, field)
