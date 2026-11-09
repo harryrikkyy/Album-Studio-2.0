@@ -15,11 +15,11 @@ Re-scored after every phase from measurements; an area that misses its target sa
 | UI code | 7.5 | 8 | 9 |
 | Tooling & CI | 7.5 | 9 | 9.5 |
 | Data integrity & reliability | 8 | 8 | 9 |
-| Readability | 5.5 | 7 | 9 |
+| Readability | 5.5 | 7.5 | 9 |
 | Security & licensing | 7.5 | 7.5 | 9 |
 | Performance | 7.5 | 7.5 | 9 |
 | Docs & repo hygiene | 5 | 9 | 9 |
-| **Average** | **7.2** | **8.1** | **9.1** |
+| **Average** | **7.2** | **8.2** | **9.1** |
 
 Docs reached 9 in phase 1: tracked `docs/` fell from 19.5 MB to 2.4 MB with no raw logs (all
 archived with checksums), the 1,368-line log became this page, `PRODUCT.md`, the licence server
@@ -250,6 +250,29 @@ varies across and down, and rows on the other side of each verdict limit (which 
 minor) now catch ten such slips, nine of which passed the old rows (`206ada5`). Shared tests rose from
 401 to 407. The other minor gaps are in the open items.
 
+Phase 4c split every line over 120 characters that Prettier leaves, 304 in 117 files, and made both
+readability limits ESLint errors. Prettier already wraps code, so the long lines were strings, test
+names, comments and JSDoc, and code that tests run in child processes, kept inside template literals.
+Strings were cut at a space and joined with `+`, keeping every character; JSDoc types went one field or
+tag per line; the child-process code was broken between tokens; one regular expression became
+`new RegExp` of two strings; and 59 test names were reworded to fit, because a split name makes Prettier
+re-indent the whole test. Every changed file was proved unchanged. A tool parsed each before and after,
+folded the joined pieces back together, compared JSX text by JSX's own whitespace rules and the code
+inside 14 files' templates as code, and found the same syntax tree in all 116, the test names aside, each
+of which is listed in the evidence. The tool was first checked on 52 cases and caught each of the 29
+planted differences. TypeScript gave the reflowed JSDoc the same declarations, the same type for all
+17,579 declarations but one constant whose split text is now typed `string`, and the same 2,603 strict
+errors.
+
+Then `max-len` 120 and `complexity` 20 became errors for every linted file, with only the generated
+contract types exempt. The 14 interface functions above 20, which phase 5 splits, are recorded in
+`eslint-suppressions.json`, and ESLint fails if a recorded finding goes away unrecorded, so the list can
+only shrink. The readability ratchet, whose baseline was empty, is gone: it allowed 160 characters, in
+four folders. A new test pins the limits as the gate applies them; it failed on the old configuration
+and fails under each of 18 mutants of it. Shared tests rose from 407 to 415. Readability rises to 7.5:
+no line is over 120 anywhere and no function outside the interface is above 20, both enforced, while the
+14 interface functions wait for phase 5 and the strict typecheck for 4d.
+
 ## Phases
 
 | Phase | Status |
@@ -264,7 +287,8 @@ minor) now catch ten such slips, nine of which passed the old rows (`206ada5`). 
 | 4b-3. Rendering, colour, PDF and proofs | Done 2026-10-31 |
 | 4b-4. Albums, projects, account and server | Done 2026-11-06 |
 | 4b-5. Tool scripts and a test fixture | Done 2026-11-07 |
-| 4c, 4d, 5–7 | Not started |
+| 4c. Long lines and lint limits | Done 2026-11-09 |
+| 4d, 5–7 | Not started |
 
 ## Open items
 
@@ -340,6 +364,10 @@ minor) now catch ten such slips, nine of which passed the old rows (`206ada5`). 
   inspector reads a node's children lazily, the architecture rows that would still pass if the
   contract check crashed, and some malformed pins, manifests and hand-written policies, each of
   which fails closed or changes only a message.
+- Phase 4 (from 4c): one JSX span, the removed-photos warning in `AlbumSettings.tsx`, keeps a hand
+  layout under `prettier-ignore`, because Prettier measures its last word as ending at column 120 and
+  then appends `{' '}`; a later edit there must keep it within 120 by hand. The code that tests run in
+  child processes stays compact, broken between tokens rather than formatted.
 - Deliver (from 4b-4's export fixes and review): sheets stay in the folder they were rendered in,
   so a new output folder means a re-render, which the panel warns about; the warning counts only
   current and changed sheets, so rendered spreads that are now blocked (a template drive unplugged,
