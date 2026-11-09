@@ -31,7 +31,7 @@ export default defineConfig([
   { files: ['src/**/*.js'], languageOptions: { globals: { ...globals.node, ...globals.browser } } },
   { files: ['**/*.mjs'], languageOptions: { ecmaVersion: 'latest', sourceType: 'module' } },
   {
-    files: ['native/ui/**/*.{ts,tsx}', 'native/contracts/**/*.ts'],
+    files: ['native/ui/**/*.{ts,tsx}', 'native/contracts/**/*.ts', 'src/**/*.ts'],
     extends: [tseslint.configs.recommended],
     languageOptions: { globals: globals.browser },
     rules: { '@typescript-eslint/no-unused-vars': ['error', underscoreMeansUnused], ...readability },

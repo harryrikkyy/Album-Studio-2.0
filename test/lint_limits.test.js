@@ -13,16 +13,20 @@ const { ESLint } = require('eslint')
 const ROOT = path.resolve(__dirname, '..')
 const eslint = new ESLint({ cwd: ROOT })
 const FOLDERS = ['src', 'test', 'server', 'scripts', 'bench', 'native']
-// One file, real or not, in each place ESLint lints: its configuration is what a file there gets.
+// One file, real or not, of each kind in each place ESLint lints: its configuration is what a new file there gets.
 const AREAS = [
   'eslint.config.mjs',
   'src/x.js',
+  'src/x.cjs',
+  'src/x.ts',
+  'src/shared/x.d.ts',
   'test/x.test.js',
   'server/x.js',
   'scripts/x.js',
   'bench/x.js',
   'native/backend/lib/x.js',
   'native/backend/test/x.test.js',
+  'native/backend/test/fixtures/x.cjs',
   'native/contracts/runtime.js',
   'native/contracts/x.ts',
   'native/scripts/x.mjs',
@@ -32,9 +36,19 @@ const AREAS = [
   'native/ui/src/x.tsx',
   'native/ui/test/x.test.ts',
 ]
-const IGNORES = ['ignoreComments', 'ignoreStrings', 'ignoreTemplateLiterals', 'ignoreRegExpLiterals', 'ignoreUrls']
+// The rules exactly as ESLint resolves them: any other option (an ignore, a separate comment length, a complexity
+// variant) would let a long line or a complex function through.
+const MAX_LEN = [2, { code: 120, tabWidth: 2 }]
+const COMPLEXITY = [2, 20]
+const GENERATED = 'native/contracts/types.ts'
+// Paths the configuration ignores outright: none holds a tracked JavaScript or TypeScript file.
+const IGNORED = /(^|\/)dist\/|^bench\/fixture\/|^native\/photocraft\//
 
-const rulesFor = async (file) => (await eslint.calculateConfigForFile(path.join(ROOT, file))).rules
+const rulesFor = async (file) => (await eslint.calculateConfigForFile(path.join(ROOT, file)))?.rules
+const tracked = () =>
+  execFileSync('git', ['ls-files', '-z', 'eslint.config.mjs', ...FOLDERS], { cwd: ROOT, encoding: 'utf8' })
+    .split('\0')
+    .filter((file) => /\.(c|m)?(j|t)sx?$/.test(file))
 
 /** The findings of one rule for `text` linted as if it were `file`. */
 async function findings(file, text, rule) {
@@ -47,29 +61,30 @@ async function findings(file, text, rule) {
   return result.messages.filter((message) => message.ruleId === rule).map((message) => message.severity)
 }
 
-test('every linted area makes a line over 120 characters an error, with nothing exempt', async () => {
+test('every linted area makes a line over 120 characters and a function above complexity 20 errors', async () => {
   for (const file of AREAS) {
-    const [severity, options] = (await rulesFor(file))['max-len'] ?? []
-    assert.equal(severity, 2, file)
-    assert.equal(options.code, 120, file)
-    assert.equal(options.tabWidth, 2, file)
-    for (const key of IGNORES) assert.ok(!options[key], `${file}: ${key}`)
-    assert.equal(options.ignorePattern, undefined, file)
+    const rules = await rulesFor(file)
+    assert.ok(rules, `${file} matches no configuration`)
+    assert.deepEqual([rules['max-len'], rules.complexity], [MAX_LEN, COMPLEXITY], file)
   }
 })
 
-test('every linted area makes a function above complexity 20 an error', async () => {
-  for (const file of AREAS) {
-    const [severity, options] = (await rulesFor(file)).complexity ?? []
-    assert.equal(severity, 2, file)
-    assert.equal(typeof options === 'number' ? options : options?.max, 20, file)
+test('every tracked JavaScript and TypeScript file is linted with both limits, the generated types aside', async () => {
+  const files = tracked()
+  assert.ok(files.length > 200)
+  for (const file of files) {
+    assert.ok(!IGNORED.test(file), `${file} sits under an ignored path`)
+    assert.equal(await eslint.isPathIgnored(path.join(ROOT, file)), false, `${file} is not linted`)
+    const rules = await rulesFor(file)
+    const expected =
+      file === GENERATED
+        ? [
+            [0, MAX_LEN[1]],
+            [0, COMPLEXITY[1]],
+          ]
+        : [MAX_LEN, COMPLEXITY]
+    assert.deepEqual([rules['max-len'], rules.complexity], expected, file)
   }
-})
-
-test('the generated contract types are formatted but exempt from both limits, and nothing else is', async () => {
-  const rules = await rulesFor('native/contracts/types.ts')
-  assert.equal(rules['max-len'][0], 0)
-  assert.equal(rules.complexity[0], 0)
 })
 
 test('a line of 121 characters fails and one of 120 passes, in JavaScript and TypeScript', async () => {
