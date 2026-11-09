@@ -267,11 +267,28 @@ errors.
 Then `max-len` 120 and `complexity` 20 became errors for every linted file, with only the generated
 contract types exempt. The 14 interface functions above 20, which phase 5 splits, are recorded in
 `eslint-suppressions.json`, and ESLint fails if a recorded finding goes away unrecorded, so the list can
-only shrink. The readability ratchet, whose baseline was empty, is gone: it allowed 160 characters, in
-four folders. A new test pins the limits as the gate applies them; it failed on the old configuration
+only shrink. The readability ratchet is gone, its findings all fixed: it allowed 160 characters, in four
+folders. A new test pins the limits as the gate applies them; it failed on the old configuration
 and fails under each of 18 mutants of it. Shared tests rose from 407 to 415. Readability rises to 7.5:
 no line is over 120 anywhere and no function outside the interface is above 20, both enforced, while the
 14 interface functions wait for phase 5 and the strict typecheck for 4d.
+
+The final review found the splits faithful and its two important findings in the new guard. Its own
+check minified old and new code with esbuild, a different parser from the phase's tool. 78 of the 117
+files came out byte-identical; every other difference was a test name, whitespace in a child-process
+script, or the one regular expression. It also planted 40 differences against the tool: 7 got through, none
+of them in this range. But the test that pins the limits read one made-up file per area and banned a list
+of options, so an override for one file or folder, a real file ignored, `.cjs` files dropped, or an option
+it didn't list could switch the limits off, with the test and `npm run lint` both passing. It also missed
+blanket and wrapped disable directives. Now every tracked JavaScript and TypeScript file must get
+exactly both limits (`fc52df2`). The tree is also linted with inline configuration off: its findings must
+equal the recorded ones, file by file, and no count may rise (`f0ebcee`). That found `src/shared/domain.d.ts`
+linted by nothing, and it now is; 31 mutants of the configuration and of the directives each fail the
+test. The review also showed that 76 of the 127 cuts in product code fell mid-phrase, so a message a
+person reports could no longer be found by searching the code. The joined messages were cut again, after
+a sentence or clause where one fits, leaving 7 mid-phrase, four of them in the sign-in logo's SVG path
+data (`c966c51`). Five reworded test names lost a detail and were fixed; two are back to their old
+wording (`fb82a0b`). Each change was proved the same as before phase 4c. Readability stays at 7.5.
 
 ## Phases
 

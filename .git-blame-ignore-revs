@@ -1,8 +1,10 @@
 # Prettier formatting, phase 3. Locally: git config blame.ignoreRevsFile .git-blame-ignore-revs
 493011ee68633c4e45ba3abdfb1678ee146a5294
-# Long lines split, phase 4c (layout and test names only; proved by the phase's syntax-tree comparison).
+# Long lines split, phase 4c, and re-cut after its review (layout and test names only; proved by the phase's syntax-tree comparison).
 d11bfcb8e8fc4a88c9e527690618a8f79b6b2d47
 0d0c1106c74abfbaefa65d811215fedb4206838d
 3e493d1fbf627026476e0a99aae8fc6c9c55b77f
 81d134e129564a8fc6b066dea3a54910128ef3fb
 1f7dc11bfaf4fea00b2537ac8debe3c7d2c0cbe0
+c966c51a6456eef85259bdd099c153afab00f6cb
+fb82a0bc2d65516696b652460844b27c532e8066
