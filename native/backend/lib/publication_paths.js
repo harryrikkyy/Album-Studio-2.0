@@ -3,11 +3,20 @@
 // Callers provide a resolved physical directory and retain its identity checks.
 'use strict'
 const path = require('path')
-/** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
+/**
+ * @param {string} name
+ * @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError
+ */
 // APFS compares names case-insensitively and folds letters such as the long s (ſ) onto s.
 const folded = (name) => name.normalize('NFC').toUpperCase().toLowerCase()
-/** Whether a file or folder name is one of Album Studio's private names, in any letter case. */
+/**
+ * Whether a file or folder name is one of Album Studio's private names, in any letter case.
+ * @param {string} name
+ */
 const isPrivateName = (name) => folded(name).startsWith('.album-studio')
+/**
+ * @param {string} folder
+ */
 function assertPublicationParent(folder) {
   const parts = folder.split(path.sep)
   for (const [index, part] of parts.entries()) {

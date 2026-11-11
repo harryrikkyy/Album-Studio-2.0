@@ -2,16 +2,22 @@
 // next newline, so one malformed producer cannot retain an unbounded buffer.
 'use strict'
 const MAX_LINE_BYTES = 8 * 1024 * 1024
-/** @param {(message: string) => void} [onInvalid] told why a line was dropped */
+/**
+ * @param {(message: string) => void} [onInvalid] told why a line was dropped
+ * @param {(line: string) => void} onLine
+ */
 function jsonLines(onLine, onInvalid = () => {}, maximum = MAX_LINE_BYTES) {
   if (!Number.isSafeInteger(maximum) || maximum < 1 || maximum > MAX_LINE_BYTES)
     throw new Error('Choose a positive JSON-line limit within 8 MiB.')
-  let pieces = [],
+  let /** @type {Buffer[]} */ pieces = [],
     bytes = 0,
     tailBytes = 0,
     discarding = false,
     ended = false
   const decoder = new TextDecoder('utf-8', { fatal: true })
+  /**
+   * @param {Buffer} part
+   */
   function append(part) {
     if (!part.length || discarding) return
     if (bytes + part.length > maximum) {
@@ -56,6 +62,9 @@ function jsonLines(onLine, onInvalid = () => {}, maximum = MAX_LINE_BYTES) {
     discarding = false
   }
   return {
+    /**
+     * @param {Buffer | string} chunk
+     */
     write(chunk) {
       if (ended) throw new Error('The protocol input has already ended.')
       if (!Buffer.isBuffer(chunk)) chunk = Buffer.from(chunk)

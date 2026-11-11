@@ -15,6 +15,7 @@
 const fs = require('fs')
 const path = require('path')
 
+/** @type {typeof import('sharp') | null} */
 let _sharp = null
 function getSharp() {
   if (_sharp) return _sharp
@@ -25,6 +26,24 @@ function getSharp() {
 
 // Extensions sharp can decode reliably. RAW is intentionally excluded — for
 // curation we expect the user to point at JPEG previews / proxies.
+/**
+ * What is measured of one photo. `error` is set, with zero scores, when the file couldn't be decoded.
+ * @typedef {{
+ *   filePath: string,
+ *   baseName: string,
+ *   ext: string,
+ *   width?: number,
+ *   height?: number,
+ *   orient: string,
+ *   sharpness: number,
+ *   exposureScore: number,
+ *   blackPct: number,
+ *   whitePct: number,
+ *   pHash: string,
+ *   error?: string,
+ * }} PhotoFeatures
+ */
+
 const READABLE_EXT = /\.(jpe?g|png|tiff?|webp|heic|heif|avif)$/i
 
 // ─── feature extraction ──────────────────────────────────────────────────────
@@ -42,6 +61,10 @@ const READABLE_EXT = /\.(jpe?g|png|tiff?|webp|heic|heif|avif)$/i
 // Single 32×32 grayscale read powers sharpness + dHash, plus we re-use the
 // raw buffer to compute a histogram for exposure. Three features per file
 // off one decode is what makes this fast enough for 2,000-photo shoots.
+/**
+ * @param {typeof import('sharp')} sharp
+ * @param {string} filePath
+ */
 async function extractFeatures(sharp, filePath) {
   // Grayscale 32×32 — large enough for a usable Laplacian variance, small
   // enough that decode dominates I/O instead of pixel work.
@@ -138,6 +161,10 @@ async function extractFeatures(sharp, filePath) {
 
 // ─── duplicate clustering ─────────────────────────────────────────────────────
 // Hamming distance between two hex pHashes. <8 bits different ≈ same scene.
+/**
+ * @param {string} a
+ * @param {string} b
+ */
 function hamming(a, b) {
   let d = 0
   // 16 hex chars × 4 bits = 64 bits.
@@ -154,6 +181,9 @@ function hamming(a, b) {
 // Greedy clustering. Each new photo is added to the first cluster whose
 // representative is within `threshold` Hamming distance. Cheap (O(n*c)) and
 // good enough — wedding bursts dedupe to 5–10 clusters per scene.
+/**
+ * @param {PhotoFeatures[]} features
+ */
 function clusterDuplicates(features, threshold = 8) {
   const clusters = []
   for (const f of features) {
@@ -178,8 +208,8 @@ function clusterDuplicates(features, threshold = 8) {
  * Scan a folder of photos and extract features for each.
  *
  * @param {string} folderPath
- * @param {(progress: { done, total, file }) => void} onProgress
- * @returns {Promise<Array>}
+ * @param {(progress: { done: number, total: number, file: string }) => void} onProgress
+ * @returns {Promise<PhotoFeatures[]>}
  */
 async function analyzeFolder(folderPath, onProgress) {
   const sharp = getSharp()
@@ -210,7 +240,7 @@ async function analyzeFolder(folderPath, onProgress) {
         blackPct: 0,
         whitePct: 0,
         pHash: '0000000000000000',
-        error: e.message,
+        error: /** @type {Error} */ (e).message,
       })
     }
     if (onProgress && (i % 5 === 0 || i === files.length - 1)) {
@@ -225,7 +255,7 @@ async function analyzeFolder(folderPath, onProgress) {
 /**
  * Curate a feature set into a recommended subset.
  *
- * @param {Array} features          - output of analyzeFolder()
+ * @param {PhotoFeatures[]} features - output of analyzeFolder()
  * @param {object} [options]
  * @param {number} [options.minSharpness]   - drop photos below this Laplacian variance (default 80)
  * @param {number} [options.minExposure]    - drop photos below this exposure score (default 0.25)
@@ -280,7 +310,12 @@ function curate(features, options = {}) {
   // Pass 3: orientation caps. If the user asked for at most N horizontal +
   // M vertical, take the best of each.
   if (opts.targetH != null || opts.targetV != null) {
+    /**
+     * @param {PhotoFeatures} a
+     * @param {PhotoFeatures} b
+     */
     const sortByQuality = (a, b) => b.sharpness * b.exposureScore - a.sharpness * a.exposureScore
+    /** @type {Record<string, PhotoFeatures[]>} */
     const byOrient = { h: [], v: [] }
     for (const k of keepers) byOrient[k.orient].push(k)
     byOrient.h.sort(sortByQuality)
@@ -316,6 +351,8 @@ function curate(features, options = {}) {
 
 /**
  * Copy curated keepers into a `_Selected` subfolder next to the source.
+ * @param {{ filePath: string }[]} keepers
+ * @param {string} sourceFolder
  */
 function exportKeepers(keepers, sourceFolder) {
   const dest = path.join(sourceFolder, '_Selected')

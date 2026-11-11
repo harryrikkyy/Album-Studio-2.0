@@ -8,16 +8,24 @@ const crypto = require('crypto')
 const { fileDigest } = require('./cache')
 const CONTENT_HASH_PREFIX = 'inputs-sha256-1:'
 
+/**
+ * @param {string | null | undefined} file
+ */
 async function sourceDigest(file) {
   if (!file) return 'missing'
   try {
     return await fileDigest(file)
   } catch (e) {
-    if (e.code === 'ENOENT') return 'missing'
+    if (/** @type {NodeJS.ErrnoException} */ (e).code === 'ENOENT') return 'missing'
     throw e
   }
 }
 
+/**
+ * @param {Pick<import('../../contracts/types').Spread, 'n' | 'photoIds' | 'template'>} spread
+ * @param {Pick<import('../../contracts/types').Album, 'photos'>} album
+ * @param {import('../../../src/shared/domain').ProjectData} ws
+ */
 async function spreadInputs(spread, album, ws) {
   const n = spread.n
   const photos = await Promise.all(
@@ -46,10 +54,20 @@ async function spreadInputs(spread, album, ws) {
   ]
 }
 
-/** sha256 of the salt followed by the spread's inputs. */
+/**
+ * sha256 of the salt followed by the spread's inputs.
+ * @param {unknown[]} salt
+ * @param {Parameters<typeof spreadInputs>[0]} spread
+ * @param {Parameters<typeof spreadInputs>[1]} album
+ * @param {Parameters<typeof spreadInputs>[2]} ws
+ */
 async function inputsHash(salt, spread, album, ws) {
   return hashInputValues(salt, await spreadInputs(spread, album, ws))
 }
+/**
+ * @param {unknown[]} salt
+ * @param {unknown[]} inputs
+ */
 const hashInputValues = (salt, inputs) =>
   CONTENT_HASH_PREFIX +
   crypto
@@ -57,6 +75,9 @@ const hashInputValues = (salt, inputs) =>
     .update(JSON.stringify([...salt, ...inputs]))
     .digest('hex')
 
+/**
+ * @param {{ hash?: unknown } | null | undefined} record
+ */
 const contentVerified = (record) =>
   !!(record && typeof record.hash === 'string' && new RegExp(`^${CONTENT_HASH_PREFIX}[a-f0-9]{64}$`).test(record.hash))
 

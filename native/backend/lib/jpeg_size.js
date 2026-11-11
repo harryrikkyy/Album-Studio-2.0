@@ -11,12 +11,23 @@ const { readFileHeader } = require('./cache')
 
 const SOF = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf])
 
-/** The EXIF orientation (1–8) in an APP1 segment's payload `b[start, end)`; 1 when there is none. */
+/**
+ * The EXIF orientation (1–8) in an APP1 segment's payload `b[start, end)`; 1 when there is none.
+ * @param {Buffer} b
+ * @param {number} start
+ * @param {number} end
+ */
 function exifOrientation(b, start, end) {
   if (end - start < 14 || b.toString('latin1', start, start + 6) !== 'Exif\0\0') return 1
   const t = start + 6
   const le = b[t] === 0x49 // "II": little-endian
+  /**
+   * @param {number} o
+   */
   const u16 = (o) => (le ? b.readUInt16LE(o) : b.readUInt16BE(o))
+  /**
+   * @param {number} o
+   */
   const u32 = (o) => (le ? b.readUInt32LE(o) : b.readUInt32BE(o))
   const ifd = t + u32(t + 4)
   if (ifd + 2 > end) return 1
@@ -67,7 +78,7 @@ async function jpegSize(file) {
     const prefix = await readFileHeader(file, 128 * 1024)
     return jpegSizeFromBuffer(prefix)
   } catch (error) {
-    if (error.code === 'ENOENT') return null
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null
     throw error
   }
 }

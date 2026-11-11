@@ -12,6 +12,7 @@ const { listTemplates } = require('./templates')
 
 const file = () => path.join(require('./recent').dataDir(), 'library.json')
 
+/** @returns {Promise<{ added: string[], hidden: string[], defaults: string[] | null }>} */
 async function readLibrary() {
   try {
     const d = JSON.parse(await fs.promises.readFile(file(), 'utf8'))
@@ -71,7 +72,10 @@ async function libraryCollections() {
   return { collections: list, defaultsChosen: !!lib.defaults }
 }
 
-/** Add collections to the library (they show even before an album uses them). */
+/**
+ * Add collections to the library (they show even before an album uses them).
+ * @param {{ paths: string[] }} param0
+ */
 async function addCollections({ paths }) {
   if (!Array.isArray(paths)) throw new Error('missing `paths`')
   const lib = await readLibrary()
@@ -83,7 +87,10 @@ async function addCollections({ paths }) {
   return libraryCollections()
 }
 
-/** Take a collection out of the library's list (its folder is left alone). */
+/**
+ * Take a collection out of the library's list (its folder is left alone).
+ * @param {{ path: string }} param0
+ */
 async function removeCollection({ path: p }) {
   const lib = await readLibrary()
   lib.added = lib.added.filter((a) => a !== p)
@@ -93,7 +100,10 @@ async function removeCollection({ path: p }) {
   return libraryCollections()
 }
 
-/** Which collections new albums start with. */
+/**
+ * Which collections new albums start with.
+ * @param {{ paths: string[] }} param0
+ */
 async function setDefaults({ paths }) {
   if (!Array.isArray(paths)) throw new Error('missing `paths`')
   const lib = await readLibrary()
@@ -102,11 +112,17 @@ async function setDefaults({ paths }) {
   return libraryCollections()
 }
 
+/**
+ * @param {{ added: string[], hidden: string[], defaults: string[] | null }} lib
+ */
 async function save(lib) {
   await writeAtomic(file(), JSON.stringify(lib, null, 2))
 }
 
-/** One collection's templates (for browsing). */
+/**
+ * One collection's templates (for browsing).
+ * @param {{ path: string }} param0
+ */
 async function collectionTemplates({ path: p }) {
   if (!p) throw new Error('missing `path`')
   return listTemplates([p])

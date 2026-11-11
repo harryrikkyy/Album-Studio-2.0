@@ -11,6 +11,7 @@ const { verifyLicenseSignature } = require('./license_signing')
 // that shipped with the app, are no longer trusted: an online check replaces
 // them, and only a signed record grants offline access.
 const PUBLIC_KEY_FILE = path.join(__dirname, 'license_public_key.pem')
+/** @type {string | null} */
 let PUBLIC_KEY = null
 try {
   PUBLIC_KEY = fs.readFileSync(PUBLIC_KEY_FILE, 'utf8')
@@ -25,6 +26,9 @@ const LICENSE_FILE = process.env.CH_LICENSE_FILE || path.join(os.homedir(), '.ch
  * takes it. A signed record carries the exact strings the owner's admin panel signed: save
  * those, so the offline check verifies the bytes that were signed. A record signed before the
  * panel stored one of them falls back to the record's own value.
+ * @param {Record<string, { stringValue?: string, timestampValue?: string } | undefined>} fields
+ * @param {string} email
+ * @param {string} machineId
  */
 function licenseFromRecord(fields, email, machineId) {
   return {
@@ -39,7 +43,10 @@ function licenseFromRecord(fields, email, machineId) {
   }
 }
 
-/** Save offline access for a signed license; without a signature, any saved license goes. */
+/**
+ * Save offline access for a signed license; without a signature, any saved license goes.
+ * @param {ReturnType<typeof licenseFromRecord>} licenseData
+ */
 function saveLicense(licenseData) {
   if (!licenseData.sig) {
     clearLicense()
@@ -79,6 +86,9 @@ function loadLicense() {
   }
 }
 
+/**
+ * @param {string} expiresOn
+ */
 function getDaysRemaining(expiresOn) {
   let expiry
   try {
@@ -103,6 +113,10 @@ function clearLicense() {
 //   - currentMachineId: the machine id of this device
 //   - email: optional; when provided, the saved license must belong to it
 // Returns the same { allowed, reason, ... } shape as check-license.
+/**
+ * @param {string} currentMachineId
+ * @param {string} email
+ */
 function validateOfflineLicense(currentMachineId, email) {
   const localLicense = loadLicense()
   if (!localLicense) {
@@ -123,6 +137,9 @@ function validateOfflineLicense(currentMachineId, email) {
 }
 
 // Tests verify licenses they sign with their own key pair.
+/**
+ * @param {string} key
+ */
 function _usePublicKey(key) {
   PUBLIC_KEY = key
 }

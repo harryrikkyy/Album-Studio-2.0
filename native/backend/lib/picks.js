@@ -15,8 +15,19 @@ const { readEvidence, publishExclusive, sourceIdentity } = require('./raw')
 
 const VERSION = 3
 const curation = () => require('../../../src/curation')
+/**
+ * @param {fs.BigIntStats | null | undefined} a
+ * @param {fs.BigIntStats | null | undefined} b
+ */
 const sameIdentity = (a, b) =>
-  a && b && ['dev', 'ino', 'size', 'mode', 'mtimeNs', 'ctimeNs'].every((key) => a[key] === b[key])
+  a &&
+  b &&
+  ['dev', 'ino', 'size', 'mode', 'mtimeNs', 'ctimeNs'].every(
+    (key) => /** @type {any} */ (a)[key] === /** @type {any} */ (b)[key],
+  )
+/**
+ * @param {{ file: string, digest: string, identity: fs.BigIntStats | null }} photo
+ */
 async function unchangedCopy(photo) {
   return (
     sameIdentity(photo.identity, await sourceIdentity(photo.file)) &&
@@ -25,6 +36,9 @@ async function unchangedCopy(photo) {
   )
 }
 
+/**
+ * @param {string} folder
+ */
 async function thumbnailEvidence(folder) {
   const survey = await surveyFolder(folder, { includeEvidence: true })
   if (!survey.exists || !survey.evidence || survey.missing.length)
@@ -39,10 +53,18 @@ async function thumbnailEvidence(folder) {
     .digest('hex')
   return { photos, key }
 }
+/**
+ * @param {string} folder
+ * @param {string} expected
+ */
 async function unchangedThumbnails(folder, expected) {
   if ((await thumbnailEvidence(folder)).key !== expected)
     throw new Error(`The originals or previews in ${folder} changed during scoring. Retry after they stop changing.`)
 }
+/**
+ * @param {string} file
+ * @param {string} key
+ */
 async function cachedScores(file, key) {
   const record = await readEvidence(`${file}.evidence`)
   const present = await fs.promises.lstat(file).then(
@@ -70,6 +92,12 @@ async function cachedScores(file, key) {
     throw new Error(`The photo-score cache ${file} changed while it was read. Its bytes have been preserved.`)
   return scores
 }
+/**
+ * @param {string} folder
+ * @param {Awaited<ReturnType<typeof thumbnailEvidence>>} snapshot
+ * @param {string} cacheFile
+ * @param {(p: { done: number, total: number, file: string }) => void} progress
+ */
 async function scoreThumbnails(folder, snapshot, cacheFile, progress) {
   await fs.promises.mkdir(path.dirname(cacheFile), { recursive: true })
   const stage = await fs.promises.mkdtemp(path.join(path.dirname(cacheFile), '.score-'))
@@ -108,7 +136,8 @@ async function scoreThumbnails(folder, snapshot, cacheFile, progress) {
     } catch (error) {
       preserveCopies = true
       throw new Error(
-        `The scoring snapshot could not be analysed safely; its private files have been preserved. ${error.message}`,
+        'The scoring snapshot could not be analysed safely; its private files have been preserved. ' +
+          `${/** @type {Error} */ (error).message}`,
         { cause: error },
       )
     }
@@ -139,7 +168,7 @@ async function scoreThumbnails(folder, snapshot, cacheFile, progress) {
     try {
       await publishExclusive(scoresFile, cacheFile)
     } catch (error) {
-      if (error.code !== 'EEXIST') throw error
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error
       const concurrent = await cachedScores(cacheFile, snapshot.key)
       if (concurrent) return concurrent
       throw error
@@ -161,6 +190,8 @@ async function scoreThumbnails(folder, snapshot, cacheFile, progress) {
 
 /**
  * Scores for the photos of `folders`.
+ * @param {{ folders: string[] }} param0
+ * @param {{ emit: (event: string, data: unknown) => void }} param1
  * @returns {Promise<{ photos: {
  *   thumb: string,
  *   base: string,
@@ -216,6 +247,7 @@ async function analyzePhotos({ folders }, { emit }) {
 /**
  * Copy the picked photos' originals (every file with the photo's name: a RAW and its JPEG travel
  * together) into a `_Selected` folder inside each photo's own folder, as the Electron app did.
+ * @param {{ picks: { folder: string, base: string }[] }} param0
  */
 async function copyPicks({ picks }) {
   if (!Array.isArray(picks) || !picks.length) throw new Error('No photos are picked.')

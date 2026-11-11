@@ -15,6 +15,10 @@ function apiKey() {
 
 // Build a Firestore REST path. `mask` is the list of `updateMask.fieldPaths`
 // values. Centralizing this kills the previously hardcoded API key duplication.
+/**
+ * @param {string} suffix
+ * @param {string[]} [mask]
+ */
 function firestorePath(suffix, mask = []) {
   const base = `/v1/projects/${projectId()}/databases/(default)/documents`
   const m = mask.length ? '&' + mask.map((f) => `updateMask.fieldPaths=${encodeURIComponent(f)}`).join('&') : ''
@@ -41,6 +45,9 @@ async function firestoreAuthHeaders() {
 // with the owner's external activation tool — do not change it without also
 // migrating existing Firestore docs (e.g. a@b.c and a_b_c would collide, but
 // changing the scheme would orphan every already-activated account).
+/**
+ * @param {string} email
+ */
 function emailToUserKey(email) {
   return String(email || '').replace(/\./g, '_')
 }
@@ -49,6 +56,9 @@ function emailToUserKey(email) {
 // JSON.parse inside a response.on('end') callback throws synchronously inside
 // the event emitter — a non-JSON 500 page or a truncated body would crash the
 // MAIN process (taking the whole app down). This returns a fallback instead.
+/**
+ * @param {string} str
+ */
 function safeJsonParse(str, fallback = null) {
   try {
     return JSON.parse(str)

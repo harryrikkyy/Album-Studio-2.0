@@ -12,6 +12,7 @@ const path = require('path')
 const { cacheRoot, contentFileKey, writeAtomic } = require('./cache')
 const { readPsdBuffer } = require('./color')
 
+/** @type {typeof import('ag-psd') | null} */
 let agpsd = null
 function getAgPsd() {
   if (agpsd) return agpsd
@@ -19,9 +20,9 @@ function getAgPsd() {
   agpsd.initializeCanvas((w, h) => ({
     width: w,
     height: h,
-    // @ts-expect-error ag-psd's types want a full 2D context; it calls only createImageData here.
     getContext: () => ({
-      createImageData: (a, b) => ({
+      // @ts-expect-error ag-psd's types want a full 2D context; it calls only createImageData here.
+      createImageData: (/** @type {number} */ a, /** @type {number} */ b) => ({
         width: a,
         height: b,
         data: new Uint8ClampedArray(a * b * 4),
@@ -32,7 +33,12 @@ function getAgPsd() {
   return agpsd
 }
 
-/** Visible frames with less than half their area on the page, given the canvas size. */
+/**
+ * Visible frames with less than half their area on the page, given the canvas size.
+ * @param {number} width
+ * @param {number} height
+ * @param {{ name: string, hidden?: boolean, x: number, y: number, w: number, h: number }[]} frames
+ */
 function framesOffPage(width, height, frames) {
   return frames
     .filter((f) => {

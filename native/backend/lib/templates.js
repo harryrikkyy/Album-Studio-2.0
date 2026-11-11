@@ -14,16 +14,22 @@ const { sanitize, assignAssetIds } = require('./identity')
 const { readFileHeader } = require('./cache')
 const { prepareSourceAliases } = require('./source_roots')
 
+/**
+ * @param {string} dir
+ */
 async function readdirSafe(dir) {
   try {
     return await fs.promises.readdir(dir, { withFileTypes: true })
   } catch (error) {
-    if (error.code === 'ENOENT') return []
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return []
     throw error
   }
 }
 
-/** Slot counts from a template's file name; 0/0 when the name doesn't say. */
+/**
+ * Slot counts from a template's file name; 0/0 when the name doesn't say.
+ * @param {string} name
+ */
 function slotsFromName(name) {
   const m = String(name)
     .toLowerCase()
@@ -31,23 +37,32 @@ function slotsFromName(name) {
   return m ? { h: parseInt(m[1], 10), v: parseInt(m[2], 10) } : { h: 0, v: 0 }
 }
 
-/** A PSD's canvas size from its header ("8BPS", height at byte 14, width at 18); null if unreadable. */
+/**
+ * A PSD's canvas size from its header ("8BPS", height at byte 14, width at 18); null if unreadable.
+ * @param {string} file
+ */
 async function canvasOf(file) {
   try {
     const b = await readFileHeader(file, 26)
     if (b.length < 26 || b.toString('latin1', 0, 4) !== '8BPS' || ![1, 2].includes(b.readUInt16BE(4))) return null
     return { width: b.readUInt32BE(18), height: b.readUInt32BE(14) }
   } catch (error) {
-    if (error.code === 'ENOENT') return null
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null
     throw error
   }
 }
 
-/** Width ÷ height to two places, so 7200×2400 and 10800×3600 are the same shape; null if unknown. */
+/**
+ * Width ÷ height to two places, so 7200×2400 and 10800×3600 are the same shape; null if unknown.
+ * @param {{ width?: number | null, height?: number | null } | null | undefined} t
+ */
 function shapeOf(t) {
   return t && t.width && t.height ? Math.round((t.width / t.height) * 100) / 100 : null
 }
 
+/**
+ * @param {Parameters<typeof shapeOf>[0][]} list
+ */
 function shapeCounts(list) {
   const counts = new Map()
   for (const t of list) {
@@ -57,7 +72,11 @@ function shapeCounts(list) {
   return counts
 }
 
-/** The page shape most of these templates have (ties go to the one `tiebreak` has most); null if none. */
+/**
+ * The page shape most of these templates have (ties go to the one `tiebreak` has most); null if none.
+ * @param {Parameters<typeof shapeOf>[0][]} list
+ * @param {Parameters<typeof shapeOf>[0][]} [tiebreak]
+ */
 function commonShape(list, tiebreak = []) {
   const counts = shapeCounts(list)
   const second = shapeCounts(tiebreak)
@@ -69,11 +88,19 @@ function commonShape(list, tiebreak = []) {
   return best
 }
 
+/**
+ * @param {string} dir
+ * @param {boolean} dimensions
+ */
 async function scanCollection(dir, dimensions) {
   const display = path.basename(dir)
+  /** @type {string[]} */
   const psds = []
   const images = new Map() // lower-case base name → path
   let entries = 0
+  /**
+   * @param {string} d
+   */
   const walk = async (d, depth = 0) => {
     if (depth > 32) throw new Error(`Template collection ${dir} exceeds the 32-level inventory limit.`)
     for (const e of await readdirSafe(d)) {
@@ -129,6 +156,7 @@ async function scanCollection(dir, dimensions) {
 /**
  * All templates of these collection folders.
  * @param {{ onConflict?: (conflict: any) => unknown, dimensions?: boolean }} [options]
+ * @param {string[] | null | undefined} collections
  */
 async function listTemplates(collections, registry = { version: 1, roots: {}, assets: {} }, options = {}) {
   const { onConflict, dimensions = true } = options

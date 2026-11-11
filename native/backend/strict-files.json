@@ -1,0 +1,23 @@
+[
+  "native/backend/lib/autofill.js",
+  "native/backend/lib/inputs.js",
+  "native/backend/lib/jpeg_size.js",
+  "native/backend/lib/json_lines.js",
+  "native/backend/lib/library.js",
+  "native/backend/lib/newalbum.js",
+  "native/backend/lib/output_paths.js",
+  "native/backend/lib/photocraft.js",
+  "native/backend/lib/picks.js",
+  "native/backend/lib/print_settings.js",
+  "native/backend/lib/proof_scope.js",
+  "native/backend/lib/publication_paths.js",
+  "native/backend/lib/publication_recovery.js",
+  "native/backend/lib/recent.js",
+  "native/backend/lib/render_inputs.js",
+  "native/backend/lib/template_check.js",
+  "native/backend/lib/templates.js",
+  "src/curation.js",
+  "src/license.js",
+  "src/main/firestore_rest.js",
+  "src/sharp_config.js"
+]

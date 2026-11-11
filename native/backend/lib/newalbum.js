@@ -20,13 +20,19 @@ const { ensureThumbnails, surveyFolder } = require('./thumbs')
 // eslint-disable-next-line no-control-regex -- control characters are exactly what a folder name can't hold
 const BAD_NAME = /[/:\\\u0000-\u001f]/
 
+/**
+ * @param {string} p
+ */
 const isFolder = (p) =>
   fs.promises.stat(p).then(
     (s) => s.isDirectory(),
     () => false,
   )
 
-/** What is in each folder: photos, RAWs, thumbnails still to make, a few thumbnails to show. */
+/**
+ * What is in each folder: photos, RAWs, thumbnails still to make, a few thumbnails to show.
+ * @param {{ paths: string[] }} param0
+ */
 async function inspectFolders({ paths }) {
   if (!Array.isArray(paths)) throw new Error('missing `paths`')
   return Promise.all(
@@ -74,7 +80,10 @@ async function knownCollections() {
   return list.sort((a, b) => b.albums.length - a.albums.length || a.name.localeCompare(b.name))
 }
 
-/** Template counts of folders the user picked as collections. */
+/**
+ * Template counts of folders the user picked as collections.
+ * @param {{ paths: string[] }} param0
+ */
 async function inspectCollections({ paths }) {
   if (!Array.isArray(paths)) throw new Error('missing `paths`')
   return Promise.all(
@@ -91,7 +100,10 @@ async function inspectCollections({ paths }) {
   )
 }
 
-/** A suggested name and place for an album of these photo folders. */
+/**
+ * A suggested name and place for an album of these photo folders.
+ * @param {{ photoFolders?: string[] }} param0
+ */
 function suggestAlbum({ photoFolders }) {
   const first = (photoFolders || [])[0]
   if (!first) return { name: 'New Album', parent: null }
@@ -100,8 +112,12 @@ function suggestAlbum({ photoFolders }) {
   return { name, parent: path.dirname(first) }
 }
 
+/** @type {{ cancelled: boolean } | null} */
 let creating = null
 
+/**
+ * @param {{ name: string }} p
+ */
 function albumName(p) {
   const name = String(p.name || '').trim()
   if (!name) throw new Error('Give the album a name.')
@@ -109,7 +125,10 @@ function albumName(p) {
   return name
 }
 
-/** Everything that can refuse a new album before work starts, in the order the user hears about it. */
+/**
+ * Everything that can refuse a new album before work starts, in the order the user hears about it.
+ * @param {Parameters<typeof createAlbum>[0]} p
+ */
 async function checkNewAlbum(p) {
   const name = albumName(p)
   if (!p.parent) throw new Error('Choose where to save the album.')
@@ -135,7 +154,12 @@ async function checkNewAlbum(p) {
   return { folder, photoFolders, collections }
 }
 
-/** Thumbnails, folder by folder, with progress as `album.creating` events; returns the failures. */
+/**
+ * Thumbnails, folder by folder, with progress as `album.creating` events; returns the failures.
+ * @param {string[]} photoFolders
+ * @param {(event: string, data: object) => void} emit
+ * @param {{ cancelled: boolean }} job
+ */
 async function makeThumbnails(photoFolders, emit, job) {
   const failures = []
   for (const [i, f] of photoFolders.entries()) {
@@ -147,7 +171,12 @@ async function makeThumbnails(photoFolders, emit, job) {
   return failures
 }
 
-/** The project as the Electron app writes it. */
+/**
+ * The project as the Electron app writes it.
+ * @param {string[]} photoFolders
+ * @param {string[]} collections
+ * @param {string} outputFolder
+ */
 function newProject(photoFolders, collections, outputFolder) {
   return {
     version: 1,
@@ -174,7 +203,11 @@ function newProject(photoFolders, collections, outputFolder) {
   }
 }
 
-/** Writes project.json whole, or leaves nothing behind. */
+/**
+ * Writes project.json whole, or leaves nothing behind.
+ * @param {string} folder
+ * @param {ReturnType<typeof newProject>} project
+ */
 async function publishProject(folder, project) {
   const temporary = path.join(folder, `.project-${crypto.randomUUID()}.json`)
   let handle
@@ -193,7 +226,12 @@ async function publishProject(folder, project) {
   }
 }
 
-/** A first plan, when one was asked for; returns its report. */
+/**
+ * A first plan, when one was asked for; returns its report.
+ * @param {string} folder
+ * @param {{ desiredSheets: number, chronological?: boolean } | null | undefined} autoFill
+ * @param {(event: string, data: object) => void} emit
+ */
 async function firstPlan(folder, autoFill, emit) {
   if (!autoFill) return null
   emit('album.creating', { stage: 'plan', spreads: autoFill.desiredSheets })
@@ -246,6 +284,7 @@ async function createAlbum(p, { emit }) {
  * Change an album's photo folders and template collections (one undo step). Folders new to the
  * album get their missing thumbnails first, with progress as `album.folders` events.
  * @param {{ album: string, photoFolders?: string[], templateCollections?: string[] }} p
+ * @param {{ emit: (event: string, data: object) => void }} param1
  */
 async function setAlbumFolders(p, { emit }) {
   if (!p.album) throw new Error('missing `album`')

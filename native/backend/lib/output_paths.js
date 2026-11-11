@@ -4,17 +4,31 @@
 const fs = require('fs')
 const path = require('path')
 /** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
+/** @typedef {{ path: string, identity: fs.BigIntStats | null, descendantDirectories: string[] }} ManagedDirectory */
 const MAX_ENTRIES = 100000
 const MAX_DEPTH = 64
 const OUTPUT_DIRECTORIES = ['raw', 'adjusted', 'sheets', 'previews', 'render-history', 'delivery-history']
+/**
+ * @param {string} name
+ */
 const recoveryName = (name) =>
   /^(?:render-[a-f0-9-]{36}$|delivery-[a-zA-Z0-9_-]+$|\.render-prepare-|\.album-studio-derived-|\.source-)/.test(name)
+/**
+ * @param {{ dev: bigint, ino: bigint } | null | undefined} a
+ * @param {{ dev: bigint, ino: bigint } | null | undefined} b
+ */
 const sameNode = (a, b) => !!a && !!b && a.dev === b.dev && a.ino === b.ino
+/**
+ * @param {string} file
+ */
 const stat = (file) =>
   fs.promises.lstat(file, { bigint: true }).catch((error) => {
     if (error.code === 'ENOENT') return null
     throw error
   })
+/**
+ * @param {string} file
+ */
 function uncertain(file, detail = 'changed, is a symlink, or is not the expected regular file/directory') {
   /** @type {RecoverableError & { path?: string }} */
   const error = new Error(
@@ -25,6 +39,10 @@ function uncertain(file, detail = 'changed, is a symlink, or is not the expected
   error.path = file
   return error
 }
+/**
+ * @param {string} requested
+ * @param {boolean} create
+ */
 async function rootOf(requested, create) {
   if (typeof requested !== 'string' || !path.isAbsolute(requested))
     throw new Error('Choose an absolute output or album directory.')
@@ -37,6 +55,9 @@ async function rootOf(requested, create) {
   if (!identity || !identity.isDirectory() || identity.isSymbolicLink()) throw uncertain(requested)
   return { requested, root, identity }
 }
+/**
+ * @param {string} file
+ */
 async function managedDirectory(file, create = false) {
   if (create)
     await fs.promises.mkdir(file, { mode: 0o700 }).catch((error) => {
@@ -48,10 +69,17 @@ async function managedDirectory(file, create = false) {
     throw uncertain(file)
   return identity
 }
+/**
+ * @param {string} file
+ * @param {fs.BigIntStats | null | undefined} expected
+ */
 async function assertDirectory(file, expected) {
   const actual = await managedDirectory(file)
   if (expected ? !sameNode(actual, expected) : actual) throw uncertain(file)
 }
+/**
+ * @param {Awaited<ReturnType<typeof rootOf>>} context
+ */
 async function assertRoot(context) {
   if (
     (await fs.promises.realpath(context.requested)) !== context.root ||
@@ -60,7 +88,13 @@ async function assertRoot(context) {
     throw uncertain(context.requested)
 }
 
-/** No files are decoded, adopted, followed through symlinks, removed, or pruned. */
+/**
+ * No files are decoded, adopted, followed through symlinks, removed, or pruned.
+ * @param {string} folder
+ * @param {fs.BigIntStats | null} identity
+ * @param {{ entries: number }} budget
+ * @returns {Promise<string[]>}
+ */
 async function inspectTree(folder, identity, budget, depth = 0) {
   if (depth > MAX_DEPTH) throw uncertain(folder, `exceeds the bounded ${MAX_DEPTH}-level path verification limit`)
   await assertDirectory(folder, identity)
@@ -88,12 +122,13 @@ async function inspectTree(folder, identity, budget, depth = 0) {
 /**
  * Canonical root aliases are allowed. create initializes only root + metadata, never
  * recovery trees. Returned identities describe validation boundaries, not a lease.
+ * @param {string} output
  */
 async function validateOutputPaths(output, { create = false } = {}) {
   const context = await rootOf(output, create),
     metadata = path.join(context.root, '.album-studio')
   const metadataIdentity = await managedDirectory(metadata, create),
-    directories = {},
+    /** @type {Record<string, ManagedDirectory>} */ directories = {},
     budget = { entries: 0 }
   if (metadataIdentity) {
     const names = await fs.promises.readdir(metadata)
@@ -126,7 +161,10 @@ async function validateOutputPaths(output, { create = false } = {}) {
   }
 }
 
-/** Proof publication/removal must validate before reading a manifest or moving a preview. */
+/**
+ * Proof publication/removal must validate before reading a manifest or moving a preview.
+ * @param {string} albumRoot
+ */
 async function validateProofPaths(albumRoot, { create = false } = {}) {
   const context = await rootOf(albumRoot, false),
     proofs = path.join(context.root, 'proofs')

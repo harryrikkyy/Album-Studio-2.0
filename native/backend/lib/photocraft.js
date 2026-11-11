@@ -19,7 +19,15 @@ function cliPath() {
 }
 
 class PhotoCraftSession {
-  /** Long print commands can take minutes; tests and callers may choose shorter bounds. */
+  /**
+   * Long print commands can take minutes; tests and callers may choose shorter bounds.
+   * @param {{
+   *   writeRoot: string,
+   *   requestTimeoutMs?: number,
+   *   shutdownTimeoutMs?: number,
+   *   forceKillTimeoutMs?: number,
+   * }} param0
+   */
   constructor({ writeRoot, requestTimeoutMs = 300000, shutdownTimeoutMs = 5000, forceKillTimeoutMs = 1000 }) {
     for (const [name, value] of Object.entries({ requestTimeoutMs, shutdownTimeoutMs, forceKillTimeoutMs })) {
       if (!Number.isSafeInteger(value) || value < 1 || value > 2147483647)
@@ -30,7 +38,7 @@ class PhotoCraftSession {
     this.shutdownTimeoutMs = shutdownTimeoutMs
     this.forceKillTimeoutMs = forceKillTimeoutMs
     this.next = 1
-    /** @type {Map<number, {resolve: Function, reject: Function, timer: object}>} */
+    /** @type {Map<number, {resolve: Function, reject: Function, timer: NodeJS.Timeout}>} */
     this.waiting = new Map()
     this.stderr = ''
     this.terminalError = null
@@ -42,6 +50,10 @@ class PhotoCraftSession {
     this.exited = new Promise((resolve) => {
       this.resolveExited = resolve
     })
+    /**
+     * @param {number | null} code
+     * @param {NodeJS.Signals | null} signal
+     */
     const stopped = (code, signal) =>
       this._finish(
         { code, signal },
@@ -76,6 +88,9 @@ class PhotoCraftSession {
     })
   }
 
+  /**
+   * @param {Error} err
+   */
   _failAll(err) {
     if (!this.terminalError) this.terminalError = err
     for (const w of this.waiting.values()) {
@@ -85,6 +100,10 @@ class PhotoCraftSession {
     this.waiting.clear()
   }
 
+  /**
+   * @param {{ code: number | null, signal: NodeJS.Signals | null }} result
+   * @param {Error} err
+   */
   _finish(result, err) {
     if (this.finished) return
     this.finished = true
@@ -92,7 +111,10 @@ class PhotoCraftSession {
     this.resolveExited(result)
   }
 
-  /** @returns {Promise<any>} */
+  /**
+   * @param {string} method
+   * @returns {Promise<any>}
+   */
   call(method, params = {}) {
     if (this.terminalError) return Promise.reject(this.terminalError)
     let request
@@ -114,28 +136,40 @@ class PhotoCraftSession {
         this.close().catch(() => {})
       }, this.requestTimeoutMs)
       this.waiting.set(id, { resolve, reject, timer })
+      /**
+       * @param {Error | null | undefined} e
+       */
       const failedWrite = (e) => {
         if (e) this._failAll(new Error(`PhotoCraft didn't accept a request: ${e.message}`))
       }
       try {
         this.proc.stdin.write(request, failedWrite)
       } catch (e) {
-        failedWrite(e)
+        failedWrite(/** @type {Error} */ (e))
       }
     })
   }
 
-  /** Run one engine command. */
+  /**
+   * Run one engine command.
+   * @param {string} command
+   */
   run(command, params = {}) {
     return this.call('engine.execute', { command, params })
   }
 
-  /** An absolute path as the read sandbox wants it. */
+  /**
+   * An absolute path as the read sandbox wants it.
+   * @param {string} p
+   */
   static readPath(p) {
     return p.replace(/^\/+/, '')
   }
 
-  /** An absolute path under the write root, relative to it. */
+  /**
+   * An absolute path under the write root, relative to it.
+   * @param {string} p
+   */
   writePath(p) {
     const rel = path.relative(this.writeRoot, p)
     if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))
@@ -148,6 +182,9 @@ class PhotoCraftSession {
     return this.closing
   }
 
+  /**
+   * @param {number} ms
+   */
   async _waitForExit(ms) {
     if (this.finished) return true
     let timer

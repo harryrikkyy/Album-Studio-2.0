@@ -14,7 +14,10 @@ const { parseExifDateFromBuffer } = require('../../../src/exif_date')
 const exifCache = new Map()
 const MAX_EXIF_CACHE = 4096
 
-/** Capture time (ms) from a JPEG's EXIF, or null. Reads the first 256 KB only. */
+/**
+ * Capture time (ms) from a JPEG's EXIF, or null. Reads the first 256 KB only.
+ * @param {string | null} file
+ */
 async function captureTime(file) {
   if (!file) return null
   try {
@@ -33,7 +36,7 @@ async function captureTime(file) {
     if (exifCache.size > MAX_EXIF_CACHE) exifCache.delete(exifCache.keys().next().value)
     return ts
   } catch (error) {
-    if (error.code === 'ENOENT') return null
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null
     throw error
   }
 }
@@ -42,6 +45,7 @@ async function captureTime(file) {
  * Photos in capture order. RAW originals carry EXIF too, but their dates are read from the
  * thumbnail when the original isn't a JPEG (the thumbnailer keeps EXIF). Undated photos keep
  * file-name order after the dated ones, so nothing jumps around unpredictably.
+ * @param {import('../../contracts/types').Photo[]} photos
  */
 async function chronological(photos) {
   const dated = await Promise.all(
@@ -61,11 +65,11 @@ async function chronological(photos) {
 }
 
 /**
- * @param {object[]} photos       the album's photos (pool order), each with id, orient
- * @param {object[]} templates    the catalogue (listTemplates), each with h, v
+ * @param {import('../../contracts/types').Photo[]} photos the album's photos (pool order), each with id, orient
+ * @param {{ h: number, v: number, [field: string]: any }[]} templates the catalogue (listTemplates)
  * @param {{mode:'desired'|'range', desiredSheets?:number, min?:number, max?:number, chronological?:boolean}} opts
  * @param {() => number} [rng]
- * @returns {Promise<{ pages: {photoIds:string[], template:object|null}[], unmatched: number, cappedTo: number|null }>}
+ * @returns {Promise<{ pages: {photoIds:string[], template:any}[], unmatched: number, cappedTo: number|null }>}
  */
 async function planAlbum(photos, templates, opts, rng = Math.random) {
   if (!photos.length) throw new Error('There are no photos to place. Add a photo folder first.')

@@ -359,7 +359,7 @@ async function decodedSize({ file, digest }) {
     const pipeline = sharp()(input, { failOn: 'warning', limitInputPixels: 134217728 })
     const m = await pipeline.metadata()
     await pipeline.stats()
-    const turn = [5, 6, 7, 8].includes(m.orientation)
+    const turn = [5, 6, 7, 8].includes(/** @type {number} */ (m.orientation))
     if (decodedSizes.size >= DECODED_SIZES) decodedSizes.clear()
     decodedSizes.set(digest, { w: turn ? m.height : m.width, h: turn ? m.width : m.height })
   }

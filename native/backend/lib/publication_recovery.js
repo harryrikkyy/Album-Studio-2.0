@@ -4,6 +4,14 @@
 const path = require('path')
 const { acquirePublicationDirectories } = require('./namespace_lock')
 const { recoverFiles, hasInterruptedSave } = require('./file_publication')
+/**
+ * @param {{ assertOwned: () => Promise<unknown> }} project
+ * @param {{
+ *   assertOwned: () => Promise<unknown>,
+ *   coversNamespace: (folder: string, scope: string) => Promise<boolean>,
+ * }} outputs
+ * @param {string} output
+ */
 async function recoverOutputFiles(project, outputs, output, { delivery = false } = {}) {
   const folders = [output, path.join(output, '.album-studio', 'sheets')]
   if (delivery) {
@@ -18,7 +26,7 @@ async function recoverOutputFiles(project, outputs, output, { delivery = false }
     await project.assertOwned()
     await outputs.assertOwned()
     const files = await acquirePublicationDirectories([path.join(folder, 'recovery-scope')], { enclosing: outputs })
-    let result, failure
+    let result, /** @type {any} */ failure
     try {
       result = await recoverFiles(folder, {
         async assertOwned() {
@@ -26,9 +34,12 @@ async function recoverOutputFiles(project, outputs, output, { delivery = false }
           await outputs.assertOwned()
           await files.assertOwned()
         },
+        /**
+         * @param {string} file
+         */
         assertTarget: (file) => files.assertTarget(file),
       })
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       if (error.publicationCommitted)
         error.message =
           'An earlier native save committed; its recovery must finish before a new output operation. ' +
@@ -37,7 +48,7 @@ async function recoverOutputFiles(project, outputs, output, { delivery = false }
     }
     try {
       await files.release()
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       if (failure) failure.message += ` File reservation release also failed: ${error.message}`
       else failure = error
     }
@@ -46,6 +57,9 @@ async function recoverOutputFiles(project, outputs, output, { delivery = false }
   }
   return recovered
 }
+/**
+ * @param {{ managedDirectories: () => Promise<{ folder: string, scope: string }[]> }} files
+ */
 async function assertManagedRendersSettled(files) {
   for (const { folder, scope } of await files.managedDirectories()) {
     if (scope === 'sheets') await require('./render_transaction').assertRendersSettled(folder)

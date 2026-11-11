@@ -2,6 +2,10 @@
 
 // Unknown or structural edits require a full pass. Photo transforms apply everywhere the
 // photo appears; moving a photo can also affect its previous spread, so it stays a full pass.
+/**
+ * @param {unknown} ops
+ * @param {Pick<import('../../contracts/types').Album, 'spreads'>} album
+ */
 function proofScope(ops, album) {
   if (!Array.isArray(ops)) return null
   const spreads = new Set()

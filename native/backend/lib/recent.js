@@ -26,7 +26,10 @@ async function readRecent() {
   }
 }
 
-/** Remember an opened album (a small summary, enough to draw its card without opening it). */
+/**
+ * Remember an opened album (a small summary, enough to draw its card without opening it).
+ * @param {import('../../contracts/types').Album} album
+ */
 async function rememberAlbum(album) {
   const entry = {
     path: album.path,

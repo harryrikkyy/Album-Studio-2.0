@@ -13,6 +13,7 @@
 //     retain decoded buffers for large RAW/TIFF inputs longer than we want.
 //     We cap it so peak RSS stays predictable on big batches.
 
+/** @type {typeof import('sharp') | null} */
 let _sharp = null
 
 function getSharp() {
