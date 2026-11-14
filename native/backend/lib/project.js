@@ -117,7 +117,7 @@ function setPages(d, pages) {
     )
   d.albumPages = {}
   list.forEach((p, i) => {
-    // @ts-expect-error albumPages was assigned just above; TypeScript forgets that inside the callback
+    // @ts-expect-error albumPages was assigned just above; TypeScript forgets that inside the callback (TS18048)
     d.albumPages[i + 1] = p
   })
   d.totalActivePages = list.length

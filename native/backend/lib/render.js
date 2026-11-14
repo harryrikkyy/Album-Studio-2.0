@@ -42,13 +42,13 @@ const { printSettings, meetsPrintResolution } = require('./print_settings')
 /** @typedef {import('../../contracts/types').RenderParams} RenderParams */
 /** @typedef {import('../../../src/shared/domain').ProjectData} ProjectData */
 /** @typedef {import('../../contracts/types').SavedAdjust} SavedAdjust */
-/** @typedef {import('./project_lock').HeldProjectLease} ProjectLease */
+/** @typedef {import('./project_lock').HeldProjectLease} HeldProjectLease */
 /** @typedef {import('./sheets').RenderCache} RenderCache */
 /** @typedef {import('./sheets').SheetRecord} SheetRecord */
 /** @typedef {ReturnType<typeof printSettings>} PrintSettings */
 /** @typedef {NonNullable<Awaited<ReturnType<typeof fingerprintRenderFile>>>} RenderFile */
 /** @typedef {Awaited<ReturnType<typeof publishRender>>} RenderPublished */
-/** @typedef {Awaited<ReturnType<typeof reserveJob>> & { project: ProjectLease }} RenderLease */
+/** @typedef {Awaited<ReturnType<typeof reserveJob>> & { project: HeldProjectLease }} RenderLease */
 /** @typedef {Awaited<ReturnType<typeof createPrivateStage>>} PrivateStage */
 /** @typedef {Awaited<ReturnType<typeof spreadInputs>>} SpreadInputs */
 /** @typedef {{ file: string, digest: string, orient: 'h' | 'v', name: string, edit: object }} FrozenPhoto */
@@ -762,7 +762,7 @@ async function renderPlan({ album: albumPath, ...p }) {
           const data = await readProject(album.file)
           const ws = data.workspace || data
           const outputFolder = outputOf(ws, album.path)
-          await /** @type {ProjectLease} */ (lease).outputNamespace.assertFor(outputFolder)
+          await /** @type {HeldProjectLease} */ (lease).outputNamespace.assertFor(outputFolder)
           const cache = await readRenderCache(outputFolder, { albumFile: album.file })
           const spreads = await Promise.all(
             album.spreads.map(async (s) => {

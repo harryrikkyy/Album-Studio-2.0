@@ -22,9 +22,7 @@ const curation = () => require('../../../src/curation')
 const sameIdentity = (a, b) =>
   a &&
   b &&
-  ['dev', 'ino', 'size', 'mode', 'mtimeNs', 'ctimeNs'].every(
-    (key) => /** @type {any} */ (a)[key] === /** @type {any} */ (b)[key],
-  )
+  /** @type {const} */ (['dev', 'ino', 'size', 'mode', 'mtimeNs', 'ctimeNs']).every((key) => a[key] === b[key])
 /**
  * @param {{ file: string, digest: string, identity: fs.BigIntStats | null }} photo
  */

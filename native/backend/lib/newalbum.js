@@ -229,19 +229,19 @@ async function publishProject(folder, project) {
 /**
  * A first plan, when one was asked for; returns its report.
  * @param {string} folder
- * @param {{ desiredSheets: number, chronological?: boolean } | null | undefined} autoFill
+ * @param {import('../../contracts/types').CreateAlbumParams['autoFill']} autoFill
  * @param {(event: string, data: object) => void} emit
  */
 async function firstPlan(folder, autoFill, emit) {
   if (!autoFill) return null
-  emit('album.creating', { stage: 'plan', spreads: autoFill.desiredSheets })
+  emit('album.creating', { stage: 'plan', spreads: /** @type {number} */ (autoFill.desiredSheets) })
   const r = await updateAlbum({
     album: folder,
     ops: [
       {
         op: 'autoFill',
         mode: 'desired',
-        desiredSheets: autoFill.desiredSheets,
+        desiredSheets: /** @type {number} */ (autoFill.desiredSheets),
         chronological: autoFill.chronological !== false,
       },
     ],
@@ -252,8 +252,7 @@ async function firstPlan(folder, autoFill, emit) {
 /**
  * Create an album. Thumbnails first (progress as `album.creating` events), then the project,
  * then (optionally) a first plan of `spreads` spreads.
- * @param {{ name: string, parent: string, photoFolders: string[], templateCollections: string[],
- *   outputFolder?: string|null, autoFill?: { desiredSheets: number, chronological?: boolean } | null }} p
+ * @param {import('../../contracts/types').CreateAlbumParams} p
  * @param {{ emit: (event: string, data: object) => void }} ctx
  */
 async function createAlbum(p, { emit }) {

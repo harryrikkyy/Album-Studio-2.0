@@ -103,7 +103,7 @@ const methods = {
   'templates.collections': async () => knownCollections(),
   'templates.inspect': async (p) => inspectCollections(p),
   'album.suggest': async (p) => suggestAlbum(p),
-  'album.create': withProofs((p, ctx) => createAlbum(/** @type {Parameters<typeof createAlbum>[0]} */ (p), ctx)),
+  'album.create': withProofs((p, ctx) => createAlbum(p, ctx)),
   'album.setFolders': withProofs((p, ctx) => setAlbumFolders(p, ctx)),
 
   // Edits. Each call is one undo step; the reply carries the updated album.
@@ -132,7 +132,7 @@ const methods = {
 
   // Settings › Storage: what the caches take, and clearing them (all of it can be made again).
   'storage.usage': async (p) => storageUsage(p),
-  'storage.clear': async (p) => clearStorage(/** @type {Parameters<typeof clearStorage>[0]} */ (p)),
+  'storage.clear': async (p) => clearStorage(p),
 
   // Tools › Lab naming: an order folder's sheets, and a collision-safe, undoable rename.
   'lab.list': async (p) => listSheets(p),

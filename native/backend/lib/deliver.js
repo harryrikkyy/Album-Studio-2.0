@@ -35,13 +35,13 @@ const { publishDelivery, recoverDeliveries, verifyOwnedArtifact } = require('./d
 /** @typedef {import('../../contracts/types').ExportParams} ExportParams */
 /** @typedef {import('../../contracts/types').Album} DeliverAlbum */
 /**
- * @typedef {import('./project_lock').HeldProjectLease} ProjectLease
+ * @typedef {import('./project_lock').HeldProjectLease} HeldProjectLease
  */
 /** @typedef {ReturnType<typeof printSettings> & { highQuality: number, lowQuality: number }} DeliverSettings */
 /** @typedef {ReturnType<typeof deliverPaths>} DeliverPaths */
 /** @typedef {Awaited<ReturnType<typeof createPrivateStage>>} PrivateStage */
 /** @typedef {(event: string, data: unknown) => void} Emit */
-/** @typedef {Awaited<ReturnType<typeof reserveJob>> & { project: ProjectLease }} ExportLease */
+/** @typedef {Awaited<ReturnType<typeof reserveJob>> & { project: HeldProjectLease }} ExportLease */
 /** @typedef {Awaited<ReturnType<typeof prepareExport>>} PreparedExport */
 /** @typedef {import('./delivery_transaction').DeliveryFile} DeliveryFile */
 /**
@@ -283,7 +283,7 @@ async function exportPlan({ album: albumPath, ...p }) {
     async (/** @type {{ lease: import('./project_lock').ProjectLease }} */ { lease }) =>
       withProjectOutputs(
         lease,
-        async () => (await prepareExport({ album: albumPath, ...p }, /** @type {ProjectLease} */ (lease))).plan,
+        async () => (await prepareExport({ album: albumPath, ...p }, /** @type {HeldProjectLease} */ (lease))).plan,
         {
           kind: 'export-plan',
           delivery: true,
@@ -295,7 +295,7 @@ async function exportPlan({ album: albumPath, ...p }) {
 
 /**
  * @param {ExportParams} p
- * @param {ProjectLease} lease
+ * @param {HeldProjectLease} lease
  */
 async function prepareExport(p, lease) {
   /** @type {DeliverAlbum} */

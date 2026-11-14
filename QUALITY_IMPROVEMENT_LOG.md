@@ -294,22 +294,35 @@ Phase 4d turned TypeScript's full strict mode on for the whole backend: 2,603 er
 2,123 predates the 4b splits) are now none, so no implicit `any` or untyped catch variable can come back.
 The code is JavaScript checked through JSDoc, so every fix is a comment (`@param`, `@type`, `@typedef`) or a
 cast written `/** @type {T} */ (x)`, which adds only parentheses. All 57 changed files were proved to
-parse to the same syntax tree as before. TypeScript's own infer-from-usage fix was tried on the first 31
+parse to the same syntax tree as before, apart from one message in `picks.js` whose template became two joined
+strings (same text); an independent check with another parser found only that. TypeScript's own infer-from-usage fix was tried on the first 31
 files and rejected: it cleared 275 of 460 errors by writing 416 explicit `any`. The types were written by
 hand from the code, its callers and the contract types, the first 21 files by one session and the other 36
 by four parallel agents, each in its own copy of the repo, one more reconciling the places where their types
 met (58 errors, mostly one shared project-lease type, `openAlbum`'s return type and the possibly-null
-result of `raw.js`). Explicit `any` rose from 90 to 144 (+54) across 21 files, almost all caught errors
-read several times or inside a template line already at the limit, plus parsed JSON before validation
-and a few dynamic keys; the count is in `count-any.mjs`. `native/backend/tsconfig.checked.json` now simply
+result of `raw.js`). Explicit `any` used as a type rose from 77 to 126: parsed or unvalidated journals and records, thrown values of
+unknown shape, and caught errors read several times, plus a few where a cast would push a message line over 120 or
+begin a statement; `count-any.mjs`, which also counts the word in prose, reports more. `native/backend/tsconfig.checked.json` now simply
 inherits the root configuration's strict mode, and a new test pins it: it fails on the old relaxed
 configuration and fails under each of its mutants (each option relaxed, strict off, a file excluded, the
-command dropped from `npm run typecheck`). Shared tests rose from 413 to 416. Readability rises to 8: its
+command dropped from `npm run typecheck`), and since the review it pins every option `strict` turns on and refuses
+`@ts-nocheck`, `@ts-ignore` and any `@ts-expect-error` beyond the five that stay. Shared tests rose from 413 to 417. Readability rises to 8: its
 third criterion, the strict typecheck, is met and enforced, while the 14 interface functions above
 complexity 20 still wait for phase 5.
 
 Typing exposed runtime risks that the old `any` hid. None is fixed here, since 4d changes nothing that
 runs; the open items list them.
+
+The final review confirmed that nothing that runs changed, with a second parser, acorn, run apart from the phase's
+tool: all 57 files matched but the one `picks.js` message, and it caught every planted difference. It sampled 45 of
+the 399 casts and tags against their callers. One cast hid a tag narrower than its caller: `createAlbum` and
+`firstPlan` claimed `templateCollections` required and `autoFill` never `false`, while the code accepts both, and
+`album.create` cast the request to hide it. The tags now say what the contract says and the cast and a second
+useless one are gone. The test pinned only four options, so relaxing `strictNullChecks` or adding `@ts-nocheck`
+passed it; it now pins all nine that `strict` turns on and every directive, and fails for each. The deliver and
+render lease alias is named `HeldProjectLease`, and a cast in `picks.js` replaced two `any`. A cast at the one new
+`@ts-expect-error` would begin a statement, where Prettier's `;` changes the syntax tree, so it stays, with its
+reason. Four caught errors read once keep `any` because a cast there pushes a line past 120.
 
 ## Phases
 
