@@ -15,7 +15,7 @@ Re-scored after every phase from measurements; an area that misses its target sa
 | UI code | 7.5 | 8 | 9 |
 | Tooling & CI | 7.5 | 9 | 9.5 |
 | Data integrity & reliability | 8 | 8 | 9 |
-| Readability | 5.5 | 7.5 | 9 |
+| Readability | 5.5 | 8 | 9 |
 | Security & licensing | 7.5 | 7.5 | 9 |
 | Performance | 7.5 | 7.5 | 9 |
 | Docs & repo hygiene | 5 | 9 | 9 |
@@ -290,6 +290,27 @@ a sentence or clause where one fits, leaving 7 mid-phrase, four of them in the s
 data (`c966c51`). Five reworded test names lost a detail and were fixed; two are back to their old
 wording (`fb82a0b`). Each change was proved the same as before phase 4c. Readability stays at 7.5.
 
+Phase 4d turned TypeScript's full strict mode on for the whole backend: 2,603 errors in 67 files (the spec's
+2,123 predates the 4b splits) are now none, so no implicit `any` or untyped catch variable can come back.
+The code is JavaScript checked through JSDoc, so every fix is a comment (`@param`, `@type`, `@typedef`) or a
+cast written `/** @type {T} */ (x)`, which adds only parentheses. All 57 changed files were proved to
+parse to the same syntax tree as before. TypeScript's own infer-from-usage fix was tried on the first 31
+files and rejected: it cleared 275 of 460 errors by writing 416 explicit `any`. The types were written by
+hand from the code, its callers and the contract types, the first 21 files by one session and the other 36
+by four parallel agents, each in its own copy of the repo, one more reconciling the places where their types
+met (58 errors, mostly one shared project-lease type, `openAlbum`'s return type and the possibly-null
+result of `raw.js`). Explicit `any` rose from 90 to 144 (+54) across 21 files, almost all caught errors
+read several times or inside a template line already at the limit, plus parsed JSON before validation
+and a few dynamic keys; the count is in `count-any.mjs`. `native/backend/tsconfig.checked.json` now simply
+inherits the root configuration's strict mode, and a new test pins it: it fails on the old relaxed
+configuration and fails under each of its mutants (each option relaxed, strict off, a file excluded, the
+command dropped from `npm run typecheck`). Shared tests rose from 413 to 416. Readability rises to 8: its
+third criterion, the strict typecheck, is met and enforced, while the 14 interface functions above
+complexity 20 still wait for phase 5.
+
+Typing exposed runtime risks that the old `any` hid. None is fixed here, since 4d changes nothing that
+runs; the open items list them.
+
 ## Phases
 
 | Phase | Status |
@@ -305,7 +326,8 @@ wording (`fb82a0b`). Each change was proved the same as before phase 4c. Readabi
 | 4b-4. Albums, projects, account and server | Done 2026-11-06 |
 | 4b-5. Tool scripts and a test fixture | Done 2026-11-07 |
 | 4c. Long lines and lint limits | Done 2026-11-09 |
-| 4d, 5–7 | Not started |
+| 4d. Strict backend typecheck | Done 2026-11-14 |
+| 5–7 | Not started |
 
 ## Open items
 
@@ -381,6 +403,15 @@ wording (`fb82a0b`). Each change was proved the same as before phase 4c. Readabi
   inspector reads a node's children lazily, the architecture rows that would still pass if the
   contract check crashed, and some malformed pins, manifests and hand-written policies, each of
   which fails closed or changes only a message.
+- Phase 4d (found by the stricter types, not fixed because 4d changes nothing that runs): `raw.js`'s
+  `verifiedDerived` returns null when neither a derived image nor its evidence file exists, and
+  `deriveCached` and `placeableEvidence` are now typed non-null, so `render.js`, `thumbs.js`, `preflight.js`
+  and `parity.js` would read `.file` on null if the cache folder were cleared between derivation and read;
+  `preflight.js`'s `checkFrame` reads `mask.left` on a null mask when a frame layer has image data but
+  zero-size bounds; `deliver.js`'s `exportSpread` reads a spread's sheet fields as always set, which holds
+  only because `startExport` filters out the `nosheet` and `blocked` spreads first; `render.js`'s
+  `freezePhotos` finds a photo's input with no check that it exists; `deliver.js` lists `n` twice in an
+  `export.progress` event (harmless, the same value). Each deserves a test that fails first, then a fix.
 - Phase 4 (from 4c): one JSX span, the removed-photos warning in `AlbumSettings.tsx`, keeps a hand
   layout under `prettier-ignore`, because Prettier measures its last word as ending at column 120 and
   then appends `{' '}`; a later edit there must keep it within 120 by hand. The code that tests run in
