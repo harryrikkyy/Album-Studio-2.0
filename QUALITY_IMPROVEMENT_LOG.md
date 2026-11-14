@@ -11,15 +11,15 @@ Re-scored after every phase from measurements; an area that misses its target sa
 | Area | Baseline (2026-10-27) | Now | Target |
 |---|---:|---:|---:|
 | Architecture & structure | 8 | 9 | 9 |
-| Testing | 8 | 8 | 9.5 |
-| UI code | 7.5 | 8 | 9 |
+| Testing | 8 | 9 | 9.5 |
+| UI code | 7.5 | 9 | 9 |
 | Tooling & CI | 7.5 | 9 | 9.5 |
 | Data integrity & reliability | 8 | 8 | 9 |
-| Readability | 5.5 | 8 | 9 |
+| Readability | 5.5 | 9 | 9 |
 | Security & licensing | 7.5 | 7.5 | 9 |
 | Performance | 7.5 | 7.5 | 9 |
 | Docs & repo hygiene | 5 | 9 | 9 |
-| **Average** | **7.2** | **8.2** | **9.1** |
+| **Average** | **7.2** | **8.6** | **9.1** |
 
 Docs reached 9 in phase 1: tracked `docs/` fell from 19.5 MB to 2.4 MB with no raw logs (all
 archived with checksums), the 1,368-line log became this page, `PRODUCT.md`, the licence server
@@ -324,6 +324,34 @@ render lease alias is named `HeldProjectLease`, and a cast in `picks.js` replace
 `@ts-expect-error` would begin a statement, where Prettier's `;` changes the syntax tree, so it stays, with its
 reason. Four caught errors read once keep `any` because a cast there pushes a line past 120.
 
+Phase 5 gave the interface its tests and finished the readability work. Every place, dialog and shared control now
+renders in a test through the real bridge and contract validators, in a happy-dom window, against a fake shell that
+answers from `native/contracts/examples.json`; each asserts named controls, keyboard operation and no serious or
+critical axe-core violation, and the whole app (deep link, shortcuts, menu commands, error log) runs too. The
+interface tests rose from 83 to 188 and cover 92.7% of the lines in `native/ui/src` (94.2% with `main.tsx`). A
+test that passes on its first run proves little, so 20 mutants were run on the whole interface suite (arrow
+keys, Escape, validation, a disabled button, toast roles, account states, zoom limits, shortcut guards, the
+undo and plan helpers) and 6 on `curation.js`: 24 failed a test, and the four that passed (a zoom clamp, a guard
+for moving a photo in its frame, the landscape test for a square picture and the direction of the perceptual
+hash) each got a test that fails without them. The first draft of several tests passed only on the first
+half second of a view (a button that is called "Export" for 100 ms, a sheet that is "Not rendered" until the plan
+arrives); with the waits now including the fake shell's answers, the suite stayed green on a machine under heavy
+load. The 14 interface functions above complexity 20 are split, and every complexity entry is gone from
+`eslint-suppressions.json`. Nothing visible changed, and that is shown, not asserted: with `SNAP_OUT` set the
+suite records the page after each wait, and 274 recorded pages are byte-identical before and after the splits;
+`colourMatrix` agrees with the old version on 300,000 random adjustments. The five accessibility suppressions
+recorded for this phase were real: a photo on the spread could be selected, and so adjusted or moved in its frame,
+only with a mouse. Frames are now focusable buttons (their tools sit beside them, because axe rejected buttons
+inside a button), inspector rows have a Select button, and the frame adjuster takes arrow keys, plus and minus;
+the interface has no suppressions left. `src/curation.js`, the one weak module the shared suite still had (59%),
+reached 99% with tests on real small pictures; the other modules the baseline names were already above 85% in
+the suite that owns them. A plain backend `npm test` now finds the engine in `native/dist` when the variables are
+unset (2,598 tests run, one fails: Poppler), and with no engine at all 509 tests skip with how to get one,
+where 521 failed. One unhandled rejection in a delivery test still fails in that case. CI still builds its engine
+and rejects any skip. Coverage limits rise to shared 92% of lines and 90% of branches, backend 95% and 90%
+(measured 97.1/93.9 and 97.1/93.1), and the interface 85% of lines. Testing is 9: its last half point needs the
+rule tests of phase 6.
+
 ## Phases
 
 | Phase | Status |
@@ -340,7 +368,8 @@ reason. Four caught errors read once keep `any` because a cast there pushes a li
 | 4b-5. Tool scripts and a test fixture | Done 2026-11-07 |
 | 4c. Long lines and lint limits | Done 2026-11-09 |
 | 4d. Strict backend typecheck | Done 2026-11-14 |
-| 5–7 | Not started |
+| 5. Testing and UI | Done 2026-11-14 |
+| 6–7 | Not started |
 
 ## Open items
 
@@ -448,9 +477,6 @@ reason. Four caught errors read once keep `any` because a cast there pushes a li
   hand after Actions was turned on. Run 41099409111 on `2449d75` was started by the push and passed
   all three jobs, so pushes now start CI there:
   [docs/quality/ENGINE_PIN_AND_CI.md](docs/quality/ENGINE_PIN_AND_CI.md).
-- Phase 5: five accessibility findings in three controls lack keyboard operation: the
-  Inspector's photo rows, the spread's frame hit areas and the frame-adjust overlay
-  (`eslint-suppressions.json`). Coverage limits rise from 88/88 (shared) and 94/88 (backend).
 - Phase 6: the broker accepts `project.json` as a target without the project lease;
   `replacesSource` is misnamed; hard-link aliases are untested.
 - Phase 7: lock histories, `inputs/` and orphan stages grow without bound; opening an album runs
