@@ -11,6 +11,7 @@ import {
   screen,
   seriousViolations,
   settle,
+  until,
 } from './helpers/dom'
 
 const state = await import('../src/state')
@@ -256,4 +257,61 @@ test('Frame adjuster: arrow keys move the photo and plus and minus zoom it, all 
   assert.ok(placed.ox > 0, 'moving the photo left shows more of its right side')
   assert.ok(placed.oy < 0, 'moving it down shows more of its top')
   assert.deepEqual(await seriousViolations(), [])
+})
+
+test('Frame adjuster: the Zoom slider and ⌘ keys keep their own keys; leaving returns focus to the frame', async () => {
+  await open()
+  const frame = frames()[0]!
+  fireEvent.keyDown(frame, { key: 'Enter' })
+  await settle(10)
+  assert.equal(frames()[0]!.tabIndex, -1, 'frames leave the tab order while a photo is adjusted')
+  const group = screen.getByRole('application')
+  const slider = screen.getByRole('slider', { name: 'Zoom' })
+  const ev = fireEvent.keyDown(slider, { key: 'ArrowRight' })
+  assert.equal(ev, true, 'the slider’s arrow key is not cancelled by the adjuster')
+  assert.equal(fireEvent.keyDown(group, { key: '-', metaKey: true }), true, '⌘- is left to the app')
+  assert.equal(fireEvent.keyDown(group, { key: 'ArrowLeft', altKey: true }), true)
+  assert.equal(fireEvent.keyDown(group, { key: 'ArrowLeft' }), false, 'a plain arrow moves the photo')
+  fireEvent.keyDown(group, { key: 'Escape' })
+  await until(() =>
+    assert.ok(
+      document.activeElement?.matches('.frame-hit[data-photo="photo-1"]'),
+      `focus is ${document.activeElement?.className}`,
+    ),
+  )
+  assert.equal(frames()[0]!.tabIndex, 0)
+})
+
+test('Spread: Return on an empty frame is handled by the frame, not passed on to edit the spread', async () => {
+  await open()
+  assert.equal(fireEvent.keyDown(frames()[1]!, { key: 'Enter' }), false)
+  assert.equal(fireEvent.keyDown(frames()[0]!, { key: ' ' }), false, 'Space is cancelled so the page doesn’t scroll')
+})
+
+test('Frame adjuster: Shift makes the arrow step four times larger', async () => {
+  const photo = albumFixture().photos['photo-1']!
+  const placed: ({ ox: number } | null)[] = []
+  const mount = () =>
+    render(
+      <FrameAdjust
+        frame={{ x: 0, y: 0, w: 0.5, h: 1 }}
+        photo={{ ...photo, width: 3000, height: 2000 } as never}
+        spreadPx={{ w: 1000, h: 400 }}
+        onDone={(p) => placed.push(p as never)}
+        onCancel={() => {}}
+      />,
+    )
+  const { unmount } = mount()
+  fireEvent.keyDown(screen.getByRole('application'), { key: '+' })
+  fireEvent.keyDown(screen.getByRole('application'), { key: '+' })
+  fireEvent.keyDown(screen.getByRole('application'), { key: 'ArrowLeft' })
+  fireEvent.keyDown(screen.getByRole('application'), { key: 'Enter' })
+  unmount()
+  mount()
+  fireEvent.keyDown(screen.getByRole('application'), { key: '+' })
+  fireEvent.keyDown(screen.getByRole('application'), { key: '+' })
+  fireEvent.keyDown(screen.getByRole('application'), { key: 'ArrowLeft', shiftKey: true })
+  fireEvent.keyDown(screen.getByRole('application'), { key: 'Enter' })
+  const [small, big] = placed.map((p) => p!.ox)
+  assert.ok(Math.abs(big!) > Math.abs(small!) * 3.5, `${big} against ${small}`)
 })

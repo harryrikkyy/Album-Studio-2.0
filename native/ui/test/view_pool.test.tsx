@@ -72,7 +72,6 @@ test('Pool: click selects one, ⌘-click toggles, ⇧-click selects a range; the
   assert.deepEqual(await seriousViolations(), [])
   fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
   assert.equal(state.poolSelection.value.size, 0)
-  assert.ok(screen.getByRole('slider', { hidden: true }) || true)
 })
 
 test('Pool: arrow keys, Home and End move focus between photos; Space and Escape select and clear', async () => {

@@ -109,6 +109,8 @@ export function FrameAdjust({
       aria-label={`Move and zoom ${photo.base} in its frame`}
       aria-describedby={`adjust-keys-${photo.id}`}
       onKeyDown={(e) => {
+        // The Zoom slider and the buttons keep their own keys, and ⌘ and ⌥ combinations belong to the app.
+        if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey) return
         if (e.key === 'Enter') {
           e.preventDefault()
           e.stopPropagation()

@@ -149,9 +149,10 @@ others, newest first). Set them yourself to test another engine:
     export ALBUM_STUDIO_PHOTOCRAFT_CLI="$PWD/native/dist/Album Studio Latest.app/Contents/Resources/bin/photocraft-cli"
     export ALBUM_STUDIO_RENAME_CLI="$PWD/native/dist/Album Studio Latest.app/Contents/Resources/bin/album-studio-rename-exclusive"
 
-With no engine anywhere, every test that needs one is skipped, with "PhotoCraft engine not found:
+With no engine anywhere, a test that fails because it cannot start one is skipped, with "PhotoCraft engine not found:
 build one into native/dist … or set ALBUM_STUDIO_PHOTOCRAFT_CLI and ALBUM_STUDIO_RENAME_CLI", rather than
-failing; the strict gate still rejects any skip. Then run any one suite or file:
+failing; other failures stay failures, so some tests that depend on the engine's side effects can still fail
+until one is built, and the strict gate rejects any skip. Then run any one suite or file:
 
     node --test test/*.test.js                                   # shared modules
     npm --prefix native/backend test                             # backend helper

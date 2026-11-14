@@ -184,3 +184,11 @@ test('Inspector: a template that does not fit its photos says so', async () => {
   assert.equal(document.querySelector('.fit--ok'), null, 'and it is not the all-clear')
   assert.doesNotMatch(document.body.textContent!, /A frame for every photo/)
 })
+
+test('Inspector: ⌫ on a photo’s Select button takes the photo off the spread', async () => {
+  await open()
+  const select = screen.getByRole('button', { name: 'Select Wedding_0001.jpg' })
+  fireEvent.keyDown(select, { key: 'Delete' })
+  await settle(10)
+  assert.ok(ops().some((o) => o.op === 'removePhoto' && o.id === 'photo-1'))
+})

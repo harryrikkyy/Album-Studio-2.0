@@ -339,6 +339,12 @@ export function Inspector() {
                   class="insp-photos__select"
                   aria-pressed={sel === p.id}
                   aria-label={`Select ${p.base}`}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Backspace' || e.key === 'Delete') {
+                      e.preventDefault()
+                      void removePhotos(s.n, [p.id])
+                    }
+                  }}
                   onClick={() => {
                     selectionFocus.value = 'spread'
                     spreadSelection.value = sel === p.id ? null : p.id

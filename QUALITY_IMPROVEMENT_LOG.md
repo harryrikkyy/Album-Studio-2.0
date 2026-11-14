@@ -343,11 +343,13 @@ suite records the page after each wait, and 274 recorded pages are byte-identica
 recorded for this phase were real: a photo on the spread could be selected, and so adjusted or moved in its frame,
 only with a mouse. Frames are now focusable buttons (their tools sit beside them, because axe rejected buttons
 inside a button), inspector rows have a Select button, and the frame adjuster takes arrow keys, plus and minus;
-the interface has no suppressions left. `src/curation.js`, the one weak module the shared suite still had (59%),
+`eslint-suppressions.json` has no interface entries left (six inline directives with reasons remain, one new). `src/curation.js`, the one weak module the shared suite still had (59%),
 reached 99% with tests on real small pictures; the other modules the baseline names were already above 85% in
 the suite that owns them. A plain backend `npm test` now finds the engine in `native/dist` when the variables are
-unset (2,598 tests run, one fails: Poppler), and with no engine at all 509 tests skip with how to get one,
-where 521 failed. One unhandled rejection in a delivery test still fails in that case. CI still builds its engine
+unset (2,598 tests run, one fails: Poppler), and with no engine at all the tests that cannot start one skip with how to get one,
+where 521 failed; every other failure stays a failure, so about 80 tests still fail in that case (consequences of
+the missing helper seen further along; the first version skipped those too, and the review rightly objected that
+it could hide real bugs). CI still builds its engine
 and rejects any skip. Coverage limits rise to shared 92% of lines and 90% of branches, backend 95% and 90%
 (measured 97.1/93.9 and 97.1/93.1), and the interface 85% of lines. Testing is 9: its last half point needs the
 rule tests of phase 6.

@@ -104,6 +104,8 @@ test('Best picks: clicking a photo drops or keeps it by hand, and a limit moves 
   assert.match(document.body.textContent!, /1 of 4/, 'only the photo kept by hand still passes')
   fireEvent.input(screen.getByRole('spinbutton', { name: 'Most landscape photos' }), { target: { value: '1' } })
   assert.equal(JSON.parse(localStorage.getItem('as.picks')!).targetH, 1)
+  fireEvent.input(screen.getByRole('spinbutton', { name: 'Most landscape photos' }), { target: { value: '-3' } })
+  assert.equal(JSON.parse(localStorage.getItem('as.picks')!).targetH, 0, 'a limit is never negative')
   fireEvent.input(screen.getByRole('spinbutton', { name: 'Most portrait photos' }), { target: { value: '' } })
   assert.equal(JSON.parse(localStorage.getItem('as.picks')!).targetV, null)
 })

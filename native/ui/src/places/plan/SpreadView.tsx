@@ -137,7 +137,8 @@ function FrameHit({
         style={box}
         title={frameTitle(f, photo)}
         role="button"
-        tabIndex={0}
+        data-photo={f.photoId ?? undefined}
+        tabIndex={adjusting ? -1 : 0}
         aria-pressed={!!f.photoId && sel === f.photoId}
         aria-label={frameTitle(f, photo)}
         onKeyDown={(e) => {
@@ -145,7 +146,7 @@ function FrameHit({
           if (e.key === ' ') {
             e.preventDefault()
             selectFrame()
-          } else if (e.key === 'Enter' && photo) {
+          } else if (e.key === 'Enter') {
             // As a double-click does: pick the photo and move and zoom it in its frame.
             e.preventDefault()
             adjustFrame()
@@ -287,6 +288,12 @@ function previewImage(s: Spread, layout: Layout | null): string | undefined {
   return s.proof ? proofUrl(s) : layout?.backdrop ? fileUrl(layout.backdrop) : undefined
 }
 
+/** Stop adjusting a photo and give focus back to its frame, where the keyboard user was. */
+function leaveAdjust(photoId: string) {
+  frameAdjusting.value = null
+  requestAnimationFrame(() => document.querySelector<HTMLElement>(`.frame-hit[data-photo="${photoId}"]`)?.focus())
+}
+
 export function SpreadView({ s }: { s: Spread }) {
   const a = album.value!
   const layout = useLayout(a.path, s)
@@ -392,9 +399,9 @@ export function SpreadView({ s }: { s: Spread }) {
                 frame={f}
                 photo={photo}
                 spreadPx={px}
-                onCancel={() => setAdjusting(null)}
+                onCancel={() => leaveAdjust(photo.id)}
                 onDone={(pl) => {
-                  setAdjusting(null)
+                  leaveAdjust(photo.id)
                   void placePhoto(photo.id, pl)
                 }}
               />

@@ -54,7 +54,10 @@ export async function until(check: () => unknown, ms = 3000) {
     } catch (error) {
       if (Date.now() > end) throw error
     }
-    if (Date.now() > end) return check()
+    if (Date.now() > end) {
+      if (check() === false) throw new Error('until(): the check kept returning false')
+      return
+    }
     await new Promise((r) => setTimeout(r, 15))
   }
 }

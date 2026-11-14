@@ -136,7 +136,7 @@ function runWithoutEngine(t, body) {
   return { pass: count('pass'), fail: count('fail'), skipped: count('skipped'), out: run.stdout }
 }
 
-test('with no engine, a test that cannot start one, or fails for want of one, is skipped with the reason', (t) => {
+test('with no engine, a test that cannot start one is skipped with the reason; a real failure still fails', (t) => {
   const run = runWithoutEngine(
     t,
     `const { execFileSync } = require('node:child_process')
@@ -150,9 +150,8 @@ test('is fine', () => {})
   )
   assert.deepEqual(
     [run.pass, run.fail, run.skipped],
-    [2, 0, 3],
-    'the helper test, the subtest and the failing one are skipped; the fine one and the parent pass',
+    [2, 1, 2],
+    'the helper test and the subtest are skipped, the wrong one fails, the fine one and the parent pass',
   )
-  assert.match(run.out, /failed without it: Expected values to be strictly equal/, 'what failed is still said')
   assert.match(run.out, /PhotoCraft engine not found/)
 })

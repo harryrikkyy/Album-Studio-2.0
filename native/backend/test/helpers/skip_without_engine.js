@@ -3,9 +3,8 @@
 // skip_without_engine.js — with no engine built, a test that needs the PhotoCraft engine or the
 // native rename helper fails at the moment it tries to start one: `spawn … ENOENT`. That says the
 // machine lacks an engine, not that the code is wrong. This wraps `node:test` so such a test is
-// reported as skipped, with how to get an engine. So is any other failure while there is no engine, with
-// its message in the skip reason: it is almost always the same absence seen from further along. This is
-// only installed when the engine is missing; CI always has one and rejects any skip.
+// reported as skipped, with how to get an engine. Every other failure stays a failure. This is only
+// installed when the engine is missing; CI always has one and rejects any skip.
 
 const Module = require('module')
 const { NO_ENGINE } = require('./bundled_engine')
@@ -31,22 +30,27 @@ function isMissingEngine(error) {
 /** A test callback that skips itself when the engine it needs is missing. */
 function guard(fn) {
   if (typeof fn !== 'function') return fn
-  const wrapped = async function (t, ...rest) {
+  const skipIfMissing = (t, error) => {
+    if (!isMissingEngine(error)) throw error
+    t?.skip?.(NO_ENGINE)
+  }
+  // A callback that takes a `done` function keeps its callback style: it is not made to return a Promise.
+  if (fn.length >= 2) {
+    return function (t, done, ...rest) {
+      try {
+        return fn.call(this, t && guardContext(t), done, ...rest)
+      } catch (error) {
+        return skipIfMissing(t, error)
+      }
+    }
+  }
+  return async function (t, ...rest) {
     try {
       return await fn.call(this, t && guardContext(t), ...rest)
     } catch (error) {
-      // With no engine, most failures are this one seen from further along (a preserved stage, a broker that
-      // exited, an assertion about another outcome), so any failure here is reported as a skip that says what
-      // failed; with an engine none of this is installed.
-      const first = String(error?.message ?? error)
-        .split('\n')[0]
-        .slice(0, 160)
-      t?.skip?.(isMissingEngine(error) ? NO_ENGINE : `${NO_ENGINE} (failed without it: ${first})`)
+      skipIfMissing(t, error)
     }
   }
-  // A callback that takes a `done` function keeps its arity, and so its callback style.
-  Object.defineProperty(wrapped, 'length', { value: fn.length })
-  return wrapped
 }
 
 /** A test context whose own `test` method guards its subtests the same way. */

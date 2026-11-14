@@ -345,3 +345,52 @@ test('Deliver: a plan that cannot be read is shown, and the folder can still be 
   await until(() => assert.match(screen.getByRole('alert').textContent!, /disconnected/))
   assert.equal((screen.getByRole('button', { name: 'Change…' }) as HTMLButtonElement).disabled, false)
 })
+
+test('Deliver: plain Render leaves hand-edited sheets alone; a repeated warning is listed once', async () => {
+  renderPlan([
+    { n: 1, id: 'a', state: 'stale', edited: true },
+    { n: 2, id: 'b', state: 'missing' },
+  ])
+  exportPlan(['todo', 'todo'])
+  await open(2)
+  fireEvent.click(screen.getByRole('button', { name: 'Render 1 sheet' }))
+  await settle(10)
+  assert.deepEqual(requests.find((r) => r.method === 'render.start')!.params.spreads, [2])
+  const paths = { sheets: '/out', high: '/out/H', low: '/out/L', pdf: '/out/A.pdf', cache: '/out/c.json' }
+  emit('export.started', { jobId: 'e1', total: 1, paths, missingSheets: [] })
+  emit('export.progress', { jobId: 'e1', total: 1, state: 'warning', error: 'Disk is nearly full.' })
+  emit(
+    'export.finished',
+    eventExample('export.finished', {
+      jobId: 'e1',
+      total: 1,
+      done: 1,
+      skipped: 0,
+      failed: 0,
+      ms: 5,
+      paths,
+      finishingError: 'Disk is nearly full.',
+      warnings: ['Disk is nearly full.'],
+      results: [{ n: 1, state: 'done' }],
+    }),
+  )
+  await settle(20)
+  assert.equal(document.body.textContent!.split('Disk is nearly full.').length - 1, 1)
+})
+
+test('Deliver: an unchanged sheet becomes up to date mid-render and stops being the one in progress', async () => {
+  renderPlan([
+    { n: 1, id: 'a', state: 'missing' },
+    { n: 2, id: 'b', state: 'missing' },
+  ])
+  exportPlan(['nosheet', 'nosheet'])
+  await open(2)
+  emit('render.started', eventExample('render.started', { jobId: 'r2', total: 2 }))
+  emit('render.progress', { jobId: 'r2', total: 2, n: 1, state: 'building' })
+  await settle(10)
+  assert.match(text(), /Spread 1 · Building in PhotoCraft/)
+  emit('render.progress', { jobId: 'r2', total: 2, n: 1, state: 'skipped', index: 1 })
+  await settle(10)
+  assert.doesNotMatch(text(), /Spread 1 · /, 'a settled sheet is no longer the one being built')
+  assert.equal(renderer.plan.value!.spreads.find((p) => p.n === 1)!.state, 'current')
+})
