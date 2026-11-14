@@ -333,11 +333,17 @@ export function Inspector() {
                 }}
                 onMouseEnter={() => (hoveredPhoto.value = p.id)}
                 onMouseLeave={() => (hoveredPhoto.value = null)}
-                onClick={() => {
-                  selectionFocus.value = 'spread'
-                  spreadSelection.value = sel === p.id ? null : p.id
-                }}
               >
+                <button
+                  type="button"
+                  class="insp-photos__select"
+                  aria-pressed={sel === p.id}
+                  aria-label={`Select ${p.base}`}
+                  onClick={() => {
+                    selectionFocus.value = 'spread'
+                    spreadSelection.value = sel === p.id ? null : p.id
+                  }}
+                />
                 <GripVertical size={14} class="insp-photos__grip" aria-hidden="true" />
                 <span class="insp-photos__thumb">
                   <Thumb p={p} />

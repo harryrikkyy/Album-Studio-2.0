@@ -119,45 +119,67 @@ function FrameHit({
   const a = album.value!
   const act = drag ? frameAction(drag, f, s.n) : null
   const photo = f.photoId ? a.photos[f.photoId] : null
+  const selectFrame = () => {
+    selectionFocus.value = 'spread'
+    spreadSelection.value = f.photoId === sel ? null : f.photoId
+  }
+  const adjustFrame = () => {
+    if (!photo) return
+    selectionFocus.value = 'spread'
+    spreadSelection.value = photo.id
+    setAdjusting(photo.id)
+  }
+  const box = { left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` }
   return (
-    <div
-      class={frameClass(f, s.n, sel, over, drag)}
-      style={{ left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` }}
-      title={frameTitle(f, photo)}
-      draggable={!!f.photoId}
-      onDragStart={(e) => {
-        if (f.photoId) startDrag(e, { kind: 'photos', ids: [f.photoId], from: { n: s.n } })
-      }}
-      onDragEnd={endDrag}
-      onDragOver={(e) => {
-        const p = payloadOf(e)
-        if (!frameAction(p, f, s.n)) return // falls through to the spread
-        e.stopPropagation()
-        allowDrop(e)
-        if (over !== f.z) setOver(f.z)
-      }}
-      onDrop={(e) => {
-        if (frameAction(payloadOf(e), f, s.n)) onFrameDrop(e, f)
-      }}
-      onClick={() => {
-        selectionFocus.value = 'spread'
-        spreadSelection.value = f.photoId === sel ? null : f.photoId
-      }}
-      onDblClick={() => {
-        if (photo) {
-          selectionFocus.value = 'spread'
-          spreadSelection.value = photo.id
-          setAdjusting(photo.id)
-        }
-      }}
-      onMouseEnter={() => (hoveredPhoto.value = f.photoId)}
-      onMouseLeave={() => (hoveredPhoto.value = null)}
-    >
-      {over === f.z && act ? <span class="frame-hit__label">{act}</span> : null}
+    <>
+      <div
+        class={frameClass(f, s.n, sel, over, drag)}
+        style={box}
+        title={frameTitle(f, photo)}
+        role="button"
+        tabIndex={0}
+        aria-pressed={!!f.photoId && sel === f.photoId}
+        aria-label={frameTitle(f, photo)}
+        onKeyDown={(e) => {
+          if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
+          if (e.key === ' ') {
+            e.preventDefault()
+            selectFrame()
+          } else if (e.key === 'Enter' && photo) {
+            // As a double-click does: pick the photo and move and zoom it in its frame.
+            e.preventDefault()
+            adjustFrame()
+          }
+        }}
+        draggable={!!f.photoId}
+        onDragStart={(e) => {
+          if (f.photoId) startDrag(e, { kind: 'photos', ids: [f.photoId], from: { n: s.n } })
+        }}
+        onDragEnd={endDrag}
+        onDragOver={(e) => {
+          const p = payloadOf(e)
+          if (!frameAction(p, f, s.n)) return // falls through to the spread
+          e.stopPropagation()
+          allowDrop(e)
+          if (over !== f.z) setOver(f.z)
+        }}
+        onDrop={(e) => {
+          if (frameAction(payloadOf(e), f, s.n)) onFrameDrop(e, f)
+        }}
+        onClick={selectFrame}
+        onDblClick={adjustFrame}
+        onMouseEnter={() => (hoveredPhoto.value = f.photoId)}
+        onMouseLeave={() => (hoveredPhoto.value = null)}
+      >
+        {over === f.z && act ? <span class="frame-hit__label">{act}</span> : null}
+      </div>
+      {/* Beside the frame, not in it: a control can't hold other controls. */}
       {sel && sel === f.photoId && !drag && photo && !adjusting ? (
-        <FrameTools photo={photo} n={s.n} setAdjusting={setAdjusting} />
+        <div class="frame-tools-host" style={box}>
+          <FrameTools photo={photo} n={s.n} setAdjusting={setAdjusting} />
+        </div>
       ) : null}
-    </div>
+    </>
   )
 }
 

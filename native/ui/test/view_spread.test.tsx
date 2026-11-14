@@ -87,7 +87,7 @@ test('Spread: double-clicking a photo opens the frame adjuster; Escape cancels, 
   await open()
   fireEvent.dblClick(frames()[0]!)
   await settle(10)
-  const group = screen.getByRole('group', { name: 'Move and zoom Wedding_0001.jpg in its frame' })
+  const group = screen.getByRole('application', { name: 'Move and zoom Wedding_0001.jpg in its frame' })
   assert.ok(group)
   assert.equal(state.frameAdjusting.value, 'photo-1')
   fireEvent.keyDown(group, { key: 'Escape' })
@@ -117,7 +117,7 @@ test('Frame adjuster: slider and wheel zoom, drag moves, Fit resets, Enter keeps
       onCancel={() => cancelled++}
     />,
   )
-  const group = screen.getByRole('group')
+  const group = screen.getByRole('application')
   const zoom = screen.getByRole('slider', { name: 'Zoom' }) as HTMLInputElement
   assert.deepEqual(await seriousViolations(), [])
   fireEvent.wheel(group, { deltaY: -400 })
@@ -208,4 +208,52 @@ test('Spread: with no preview it says why — empty, no template, template missi
   assert.match(await show({ template: null }), /Spread 1 has no template/)
   assert.match(await show({ template: { ...spread.template!, file: '' } }), /The template isn’t on disk/)
   assert.match(await show({}), /Drawing the preview/)
+})
+
+test('Spread: every frame is a keyboard control — Space selects, Return moves and zooms', async () => {
+  await open()
+  const frame = frames()[0]!
+  assert.equal(frame.getAttribute('role'), 'button')
+  assert.equal(frame.tabIndex, 0)
+  assert.equal(frame.getAttribute('aria-pressed'), 'false')
+  assert.match(frame.getAttribute('aria-label')!, /Wedding_0001/)
+  frame.focus()
+  fireEvent.keyDown(frame, { key: ' ' })
+  assert.equal(editing.spreadSelection.value, 'photo-1')
+  assert.equal(frames()[0]!.getAttribute('aria-pressed'), 'true')
+  fireEvent.keyDown(frame, { key: ' ', metaKey: true })
+  assert.equal(editing.spreadSelection.value, 'photo-1', 'keys with ⌘ are left to the app')
+  fireEvent.keyDown(frame, { key: 'Enter' })
+  await settle(10)
+  assert.equal(state.frameAdjusting.value, 'photo-1')
+  fireEvent.keyDown(frames()[1]!, { key: 'Enter' })
+  assert.equal(state.frameAdjusting.value, 'photo-1', 'an empty frame has nothing to adjust')
+  assert.deepEqual(await seriousViolations(), [])
+})
+
+test('Frame adjuster: arrow keys move the photo and plus and minus zoom it, all from the keyboard', async () => {
+  const photo = albumFixture().photos['photo-1']!
+  const done: ({ scale: number; ox: number; oy: number } | null)[] = []
+  render(
+    <FrameAdjust
+      frame={{ x: 0, y: 0, w: 0.5, h: 1 }}
+      photo={{ ...photo, width: 3000, height: 2000 } as never}
+      spreadPx={{ w: 1000, h: 400 }}
+      onDone={(p) => done.push(p as never)}
+      onCancel={() => {}}
+    />,
+  )
+  const group = screen.getByRole('application')
+  assert.match(document.getElementById(group.getAttribute('aria-describedby')!)!.textContent!, /Arrow keys move/)
+  fireEvent.keyDown(group, { key: '+' })
+  fireEvent.keyDown(group, { key: '=' })
+  fireEvent.keyDown(group, { key: '-' })
+  fireEvent.keyDown(group, { key: 'ArrowLeft' })
+  fireEvent.keyDown(group, { key: 'ArrowDown', shiftKey: true })
+  fireEvent.keyDown(group, { key: 'Enter' })
+  const placed = done.at(-1)!
+  assert.ok(placed.scale > 1 && placed.scale < 1.3, 'two ups and a down')
+  assert.ok(placed.ox > 0, 'moving the photo left shows more of its right side')
+  assert.ok(placed.oy < 0, 'moving it down shows more of its top')
+  assert.deepEqual(await seriousViolations(), [])
 })

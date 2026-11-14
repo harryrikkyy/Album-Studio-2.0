@@ -17,6 +17,13 @@ export interface FrameBox {
 } // fractions of the spread
 
 const MAX_ZOOM = 5
+/** Arrow keys as a direction the photo moves: right is +x, down is +y. */
+const ARROWS: Record<string, [number, number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+}
 const fitted: Required<Placement> = { scale: 1, ox: 0, oy: 0 }
 
 export function FrameAdjust({
@@ -85,6 +92,9 @@ export function FrameAdjust({
   }, [])
 
   return (
+    // A custom control that owns its keys (arrows move, plus and minus zoom, Return, Escape) and the pointer, so
+    // `application` is the role that tells a screen reader to pass them through.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- role=application is interactive
     <div
       ref={root}
       class="adjust"
@@ -95,8 +105,9 @@ export function FrameAdjust({
         height: `${frame.h * 100}%`,
       }}
       tabIndex={-1}
-      role="group"
+      role="application"
       aria-label={`Move and zoom ${photo.base} in its frame`}
+      aria-describedby={`adjust-keys-${photo.id}`}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
           e.preventDefault()
@@ -106,6 +117,18 @@ export function FrameAdjust({
           e.preventDefault()
           e.stopPropagation()
           onCancel()
+        } else if (e.key === '+' || e.key === '=' || e.key === '-') {
+          e.preventDefault()
+          e.stopPropagation()
+          zoomTo(pl.scale * (e.key === '-' ? 1 / 1.1 : 1.1))
+        } else if (ARROWS[e.key]) {
+          // The arrow keys move the photo in its frame by a twentieth of the frame (Shift: a fifth).
+          e.preventDefault()
+          e.stopPropagation()
+          const [x, y] = ARROWS[e.key]!
+          const step = e.shiftKey ? 0.2 : 0.05
+          const at = placementLayout(fw, fh, quarter ? ph : pw, quarter ? pw : ph, pl)
+          setPl(panBy(pl, x * step * fw, y * step * fh, at.overflowX, at.overflowY))
         }
       }}
       onPointerDown={(e) => {
@@ -139,6 +162,9 @@ export function FrameAdjust({
         done()
       }}
     >
+      <span id={`adjust-keys-${photo.id}`} class="visually-hidden">
+        Arrow keys move the photo, plus and minus zoom, Return keeps it, Escape cancels.
+      </span>
       <img class="adjust__ghost" src={fileUrl(photo.thumb)} alt="" draggable={false} style={img} />
       <div class="adjust__clip">
         <img src={fileUrl(photo.thumb)} alt="" draggable={false} style={img} />
