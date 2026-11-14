@@ -25,6 +25,174 @@ const REASON: Record<Reason, string> = {
 
 type Progress = PicksProgress
 
+function PicksChooser({
+  hasAlbum,
+  onAlbum,
+  onFolder,
+}: {
+  hasAlbum: boolean
+  onAlbum: () => void
+  onFolder: () => void
+}) {
+  return (
+    <div class="empty">
+      <h3 class="empty__title">Choose the photos to sort</h3>
+      <p class="empty__text">
+        Every photo is scored once (from its thumbnail, RAW included); then move the limits and watch the picks change.
+        Click any photo to keep or drop it yourself.
+      </p>
+      <div class="empty__actions">
+        {hasAlbum ? (
+          <Button variant="primary" icon={<Images size={15} />} onClick={onAlbum}>
+            This album’s photos
+          </Button>
+        ) : null}
+        <Button icon={<FolderOpen size={15} />} onClick={onFolder}>
+          Choose folder…
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function PicksBusy({ progress }: { progress: Progress | null }) {
+  return (
+    <div class="picks-busy" role="status">
+      <div class="progress">
+        <span
+          class="progress__bar"
+          style={{ width: `${progress?.total ? Math.round((progress.done / progress.total) * 100) : 5}%` }}
+        />
+      </div>
+      <p class="job__line">
+        {progress
+          ? `${progress.stage === 'thumbs' ? 'Making thumbnails' : 'Scoring'} · ${progress.folder} · ` +
+            `${progress.done} of ${progress.total}`
+          : 'Starting…'}
+      </p>
+    </div>
+  )
+}
+
+/** The count a limit field holds: empty means any; otherwise a whole number of at least 0. */
+function limitOf(value: string): number | null {
+  return value === '' ? null : Math.max(0, Math.floor(Number(value)))
+}
+
+function PicksLimits({ o, set }: { o: PickOptions; set: (patch: Partial<PickOptions>) => void }) {
+  return (
+    <div class="lab-bar picks-bar">
+      <label class="picks-slider">
+        <span>
+          Sharpness at least <b>{o.minSharpness}</b>
+        </span>
+        <input
+          type="range"
+          min={0}
+          max={400}
+          step={5}
+          value={o.minSharpness}
+          onInput={(e) => set({ minSharpness: Number((e.target as HTMLInputElement).value) })}
+        />
+      </label>
+      <label class="picks-slider">
+        <span>
+          Exposure at least <b>{o.minExposure.toFixed(2)}</b>
+        </span>
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.05}
+          value={o.minExposure}
+          onInput={(e) => set({ minExposure: Number((e.target as HTMLInputElement).value) })}
+        />
+      </label>
+      <label class="picks-slider">
+        <span>
+          Bursts: alike within <b>{o.dupThreshold}</b>
+        </span>
+        <input
+          type="range"
+          min={0}
+          max={16}
+          step={1}
+          value={o.dupThreshold}
+          onInput={(e) => set({ dupThreshold: Number((e.target as HTMLInputElement).value) })}
+        />
+      </label>
+      <label class="lab-field">
+        <span>At most</span>
+        <input
+          class="field field--num field--xs"
+          type="number"
+          min={0}
+          placeholder="any"
+          value={o.targetH ?? ''}
+          aria-label="Most landscape photos"
+          onInput={(e) => set({ targetH: limitOf((e.target as HTMLInputElement).value) })}
+        />
+        <span>H</span>
+        <input
+          class="field field--num field--xs"
+          type="number"
+          min={0}
+          placeholder="any"
+          value={o.targetV ?? ''}
+          aria-label="Most portrait photos"
+          onInput={(e) => set({ targetV: limitOf((e.target as HTMLInputElement).value) })}
+        />
+        <span>V</span>
+      </label>
+    </div>
+  )
+}
+
+function PicksTile({
+  p,
+  reason,
+  yours,
+  onToggle,
+}: {
+  p: Scored
+  reason: Reason | undefined
+  yours: boolean
+  onToggle: () => void
+}) {
+  return (
+    <button
+      type="button"
+      class={`picks-tile ${reason ? 'is-dropped' : ''} ${yours ? 'is-yours' : ''}`}
+      onClick={onToggle}
+      title={
+        `${p.base} · sharpness ${p.sharpness} · exposure ${p.exposure.toFixed(2)}\n` +
+        `${reason ? 'Click to keep it' : 'Click to drop it'}`
+      }
+    >
+      <img src={fileUrl(p.thumb)} alt={p.base} loading="lazy" decoding="async" />
+      {reason ? <span class="picks-tile__why">{REASON[reason]}</span> : null}
+    </button>
+  )
+}
+
+/** The "Show" choices: the picks, then one per reason photos were dropped (some only when there are any). */
+function viewOptions(keep: number, counts: Record<string, number>): { value: View; label: string }[] {
+  return [
+    { value: 'keep', label: `Picks ${keep}` },
+    { value: 'blur', label: `Blurry ${counts.blur ?? 0}` },
+    { value: 'exposure', label: `Exposure ${counts.exposure ?? 0}` },
+    { value: 'duplicate', label: `Bursts ${counts.duplicate ?? 0}` },
+    ...(counts.cap ? [{ value: 'cap' as View, label: `Over the count ${counts.cap}` }] : []),
+    ...(counts.yours ? [{ value: 'yours' as View, label: `Dropped by you ${counts.yours}` }] : []),
+  ]
+}
+
+/** The line under the title: what to do first, then which photos are being sorted. */
+function pickSubtitle(source: { label: string } | null, scored: Scored[] | null): string {
+  if (!source) return 'Narrow a shoot to its sharpest, best-exposed photos, one of each burst.'
+  return `${source.label} · ${scored ? plural(scored.length, 'photo') : 'scoring…'}`
+}
+
 export function BestPicks() {
   const a = album.value
   const [source, setSource] = useState<{ label: string; folders: string[]; album: boolean } | null>(null)
@@ -119,15 +287,7 @@ export function BestPicks() {
           <h2 class="tool__title">
             <Sparkles size={17} /> Best picks
           </h2>
-          <p class="tool__sub">
-            {source ? (
-              <>
-                {source.label} · {scored ? plural(scored.length, 'photo') : 'scoring…'}
-              </>
-            ) : (
-              'Narrow a shoot to its sharpest, best-exposed photos, one of each burst.'
-            )}
-          </p>
+          <p class="tool__sub">{pickSubtitle(source, scored)}</p>
         </div>
         <div class="place__actions">
           {a ? (
@@ -142,124 +302,14 @@ export function BestPicks() {
       </header>
 
       {!source ? (
-        <div class="empty">
-          <h3 class="empty__title">Choose the photos to sort</h3>
-          <p class="empty__text">
-            Every photo is scored once (from its thumbnail, RAW included); then move the limits and watch the picks
-            change. Click any photo to keep or drop it yourself.
-          </p>
-          <div class="empty__actions">
-            {a ? (
-              <Button variant="primary" icon={<Images size={15} />} onClick={fromAlbum}>
-                This album’s photos
-              </Button>
-            ) : null}
-            <Button icon={<FolderOpen size={15} />} onClick={chooseFolder}>
-              Choose folder…
-            </Button>
-          </div>
-        </div>
+        <PicksChooser hasAlbum={!!a} onAlbum={fromAlbum} onFolder={chooseFolder} />
       ) : busy ? (
-        <div class="picks-busy" role="status">
-          <div class="progress">
-            <span
-              class="progress__bar"
-              style={{ width: `${progress?.total ? Math.round((progress.done / progress.total) * 100) : 5}%` }}
-            />
-          </div>
-          <p class="job__line">
-            {progress
-              ? `${progress.stage === 'thumbs' ? 'Making thumbnails' : 'Scoring'} · ${progress.folder} · ` +
-                `${progress.done} of ${progress.total}`
-              : 'Starting…'}
-          </p>
-        </div>
+        <PicksBusy progress={progress} />
       ) : scored && picked ? (
         <>
-          <div class="lab-bar picks-bar">
-            <label class="picks-slider">
-              <span>
-                Sharpness at least <b>{o.minSharpness}</b>
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={400}
-                step={5}
-                value={o.minSharpness}
-                onInput={(e) => set({ minSharpness: Number((e.target as HTMLInputElement).value) })}
-              />
-            </label>
-            <label class="picks-slider">
-              <span>
-                Exposure at least <b>{o.minExposure.toFixed(2)}</b>
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={o.minExposure}
-                onInput={(e) => set({ minExposure: Number((e.target as HTMLInputElement).value) })}
-              />
-            </label>
-            <label class="picks-slider">
-              <span>
-                Bursts: alike within <b>{o.dupThreshold}</b>
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={16}
-                step={1}
-                value={o.dupThreshold}
-                onInput={(e) => set({ dupThreshold: Number((e.target as HTMLInputElement).value) })}
-              />
-            </label>
-            <label class="lab-field">
-              <span>At most</span>
-              <input
-                class="field field--num field--xs"
-                type="number"
-                min={0}
-                placeholder="any"
-                value={o.targetH ?? ''}
-                aria-label="Most landscape photos"
-                onInput={(e) => {
-                  const v = (e.target as HTMLInputElement).value
-                  set({ targetH: v === '' ? null : Math.max(0, Math.floor(Number(v))) })
-                }}
-              />
-              <span>H</span>
-              <input
-                class="field field--num field--xs"
-                type="number"
-                min={0}
-                placeholder="any"
-                value={o.targetV ?? ''}
-                aria-label="Most portrait photos"
-                onInput={(e) => {
-                  const v = (e.target as HTMLInputElement).value
-                  set({ targetV: v === '' ? null : Math.max(0, Math.floor(Number(v))) })
-                }}
-              />
-              <span>V</span>
-            </label>
-          </div>
+          <PicksLimits o={o} set={set} />
           <div class="lab-bar lab-bar--sel">
-            <Segmented
-              label="Show"
-              value={view}
-              onChange={setView}
-              options={[
-                { value: 'keep', label: `Picks ${picked.keep.length}` },
-                { value: 'blur', label: `Blurry ${counts.blur ?? 0}` },
-                { value: 'exposure', label: `Exposure ${counts.exposure ?? 0}` },
-                { value: 'duplicate', label: `Bursts ${counts.duplicate ?? 0}` },
-                ...(counts.cap ? [{ value: 'cap' as View, label: `Over the count ${counts.cap}` }] : []),
-                ...(counts.yours ? [{ value: 'yours' as View, label: `Dropped by you ${counts.yours}` }] : []),
-              ]}
-            />
+            <Segmented label="Show" value={view} onChange={setView} options={viewOptions(picked.keep.length, counts)} />
             <span class="muted">
               {picked.keep.length} of {scored.length} · {h} H · {picked.keep.length - h} V
             </span>
@@ -283,25 +333,16 @@ export function BestPicks() {
             ) : null}
           </div>
           <ul class="picks-grid" aria-label={view === 'keep' ? 'Picks' : REASON[view]}>
-            {shown.map((p) => {
-              const reason = picked.drop.get(pickKey(p))
-              return (
-                <li key={pickKey(p)}>
-                  <button
-                    type="button"
-                    class={`picks-tile ${reason ? 'is-dropped' : ''} ${yours.has(pickKey(p)) ? 'is-yours' : ''}`}
-                    onClick={() => toggle(p)}
-                    title={
-                      `${p.base} · sharpness ${p.sharpness} · exposure ${p.exposure.toFixed(2)}\n` +
-                      `${reason ? 'Click to keep it' : 'Click to drop it'}`
-                    }
-                  >
-                    <img src={fileUrl(p.thumb)} alt={p.base} loading="lazy" decoding="async" />
-                    {reason ? <span class="picks-tile__why">{REASON[reason]}</span> : null}
-                  </button>
-                </li>
-              )
-            })}
+            {shown.map((p) => (
+              <li key={pickKey(p)}>
+                <PicksTile
+                  p={p}
+                  reason={picked.drop.get(pickKey(p))}
+                  yours={yours.has(pickKey(p))}
+                  onToggle={() => toggle(p)}
+                />
+              </li>
+            ))}
             {!shown.length ? (
               <li class="picks-empty muted">{view === 'keep' ? 'Nothing passes these limits.' : 'None.'}</li>
             ) : null}

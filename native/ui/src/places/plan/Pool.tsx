@@ -192,6 +192,59 @@ function PoolTile({
   )
 }
 
+/** What the pool says when no photo is shown, and the way out of it. */
+function PoolEmpty({
+  noPhotos,
+  unfiltered,
+  onShowAll,
+}: {
+  noPhotos: boolean
+  unfiltered: boolean
+  onShowAll: () => void
+}) {
+  return (
+    <div class="pool__empty">
+      <p>
+        {noPhotos
+          ? 'No photos in this album yet.'
+          : unfiltered
+            ? 'Every photo is placed.'
+            : 'No photos match these filters.'}
+      </p>
+      {noPhotos ? (
+        <Button size="sm" onClick={openAlbumSettings}>
+          Add photo folders…
+        </Button>
+      ) : (
+        <Button size="sm" onClick={onShowAll}>
+          Show all photos
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/** Previous and next page of a long list of photos. */
+function PoolPages({ info, onPage }: { info: ReturnType<typeof photoWindow>; onPage: (page: number) => void }) {
+  return (
+    <div class="pool__pages" aria-label="Photo pages">
+      <IconButton label="Previous photo page" disabled={info.index === 0} onClick={() => onPage(info.index - 1)}>
+        <ChevronLeft size={15} />
+      </IconButton>
+      <span role="status">
+        {info.offset + 1}–{info.offset + info.visible.length} of {info.matches.length}
+      </span>
+      <IconButton
+        label="Next photo page"
+        disabled={info.index === info.pages - 1}
+        onClick={() => onPage(info.index + 1)}
+      >
+        <ChevronRight size={15} />
+      </IconButton>
+    </div>
+  )
+}
+
 export function Pool() {
   const a = album.value!
   const photos = poolPhotos.value
@@ -326,31 +379,15 @@ export function Pool() {
         selection to the current spread. Home and End reach the first and last result.
       </p>
       {pageInfo.matches.length === 0 ? (
-        <div class="pool__empty">
-          <p>
-            {!a.stats.photos
-              ? 'No photos in this album yet.'
-              : !query && poolFilter.value === 'unused' && orientFilter.value === 'any'
-                ? 'Every photo is placed.'
-                : 'No photos match these filters.'}
-          </p>
-          {!a.stats.photos ? (
-            <Button size="sm" onClick={openAlbumSettings}>
-              Add photo folders…
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              onClick={() => {
-                setQuery('')
-                setPoolFilter('all')
-                orientFilter.value = 'any'
-              }}
-            >
-              Show all photos
-            </Button>
-          )}
-        </div>
+        <PoolEmpty
+          noPhotos={!a.stats.photos}
+          unfiltered={!query && poolFilter.value === 'unused' && orientFilter.value === 'any'}
+          onShowAll={() => {
+            setQuery('')
+            setPoolFilter('all')
+            orientFilter.value = 'any'
+          }}
+        />
       ) : (
         <ul
           ref={grid}
@@ -384,27 +421,7 @@ export function Pool() {
         </div>
       ) : null}
       <div class="pool__foot">
-        {pageInfo.pages > 1 ? (
-          <div class="pool__pages" aria-label="Photo pages">
-            <IconButton
-              label="Previous photo page"
-              disabled={pageInfo.index === 0}
-              onClick={() => setPage(pageInfo.index - 1)}
-            >
-              <ChevronLeft size={15} />
-            </IconButton>
-            <span role="status">
-              {pageInfo.offset + 1}–{pageInfo.offset + pageInfo.visible.length} of {pageInfo.matches.length}
-            </span>
-            <IconButton
-              label="Next photo page"
-              disabled={pageInfo.index === pageInfo.pages - 1}
-              onClick={() => setPage(pageInfo.index + 1)}
-            >
-              <ChevronRight size={15} />
-            </IconButton>
-          </div>
-        ) : null}
+        {pageInfo.pages > 1 ? <PoolPages info={pageInfo} onPage={setPage} /> : null}
         {hiddenSelected ? (
           <p class="pool__hidden-selection">{plural(hiddenSelected, 'selected photo')} outside these filters</p>
         ) : null}

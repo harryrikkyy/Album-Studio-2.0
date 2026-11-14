@@ -196,65 +196,73 @@ const LUMA = [0.2126, 0.7152, 0.0722]
  */
 export function colourMatrix(adj: Adjust | null | undefined): number[] | null {
   if (!adj) return null
-  const e = adj.exposure ?? 0,
-    s = adj.saturation ?? 0,
-    c = adj.contrast ?? 0
-  const w = adj.warmth ?? 0,
-    t = adj.tint ?? 0,
-    f = adj.fade ?? 0
+  const { e, s, c, w, t, f } = adjustAmounts(adj)
   if (!e && !s && !c && !w && !t && !f && !adj.bw) return null
   let m = IDENTITY
-  if (adj.bw)
-    m = compose(
-      [
-        [...LUMA, 0, 0],
-        [...LUMA, 0, 0],
-        [...LUMA, 0, 0],
-        [0, 0, 0, 1, 0],
-      ],
-      m,
-    )
-  if (e) {
-    const b = Math.pow(2, e / 100)
-    m = compose(
-      [
-        [b, 0, 0, 0, 0],
-        [0, b, 0, 0, 0],
-        [0, 0, b, 0, 0],
-        [0, 0, 0, 1, 0],
-      ],
-      m,
-    )
-  }
-  if (s && !adj.bw) {
-    const k = Math.max(0, 1 + s / 100)
-    const row = (i: number) => [0, 1, 2].map((j) => (1 - k) * LUMA[j]! + (i === j ? k : 0))
-    m = compose(
-      [
-        [...row(0), 0, 0],
-        [...row(1), 0, 0],
-        [...row(2), 0, 0],
-        [0, 0, 0, 1, 0],
-      ],
-      m,
-    )
-  }
-  if (c || w || t || f) {
-    const slope = Math.max(0, 1 + c / 100)
-    const gains = [1 + w / 200 + t / 200, 1 - t / 200, 1 - w / 200 + t / 200]
-    const lift = (f / 100) * (64 / 255)
-    m = compose(
-      gains
-        .map((g, i) => {
-          const r = [0, 0, 0, 0, g * 0.5 * (1 - slope) + lift]
-          r[i] = g * slope
-          return r
-        })
-        .concat([[0, 0, 0, 1, 0]]),
-      m,
-    )
-  }
+  if (adj.bw) m = compose(greyscaleStep(), m)
+  if (e) m = compose(exposureStep(e), m)
+  if (s && !adj.bw) m = compose(saturationStep(s), m)
+  if (c || w || t || f) m = compose(contrastStep(c, w, t, f), m)
   return m.flat().map((v) => Math.round(v * 10000) / 10000)
+}
+
+/** An adjustment's amounts, each 0 when not set: exposure, saturation, contrast, warmth, tint, fade. */
+function adjustAmounts(adj: Adjust) {
+  return {
+    e: adj.exposure ?? 0,
+    s: adj.saturation ?? 0,
+    c: adj.contrast ?? 0,
+    w: adj.warmth ?? 0,
+    t: adj.tint ?? 0,
+    f: adj.fade ?? 0,
+  }
+}
+
+/** Every channel becomes the pixel's luma. */
+function greyscaleStep(): Affine {
+  return [
+    [...LUMA, 0, 0],
+    [...LUMA, 0, 0],
+    [...LUMA, 0, 0],
+    [0, 0, 0, 1, 0],
+  ]
+}
+
+/** Exposure in hundredths of a stop: every channel scaled by 2^(e/100). */
+function exposureStep(e: number): Affine {
+  const b = Math.pow(2, e / 100)
+  return [
+    [b, 0, 0, 0, 0],
+    [0, b, 0, 0, 0],
+    [0, 0, b, 0, 0],
+    [0, 0, 0, 1, 0],
+  ]
+}
+
+/** Saturation in percent: each channel moves toward (or away from) luma. */
+function saturationStep(s: number): Affine {
+  const k = Math.max(0, 1 + s / 100)
+  const row = (i: number) => [0, 1, 2].map((j) => (1 - k) * LUMA[j]! + (i === j ? k : 0))
+  return [
+    [...row(0), 0, 0],
+    [...row(1), 0, 0],
+    [...row(2), 0, 0],
+    [0, 0, 0, 1, 0],
+  ]
+}
+
+/** Contrast about mid grey, with warmth and tint as per-channel gains and fade as a lifted black. */
+function contrastStep(c: number, w: number, t: number, f: number): Affine {
+  const slope = Math.max(0, 1 + c / 100)
+  const gains = [1 + w / 200 + t / 200, 1 - t / 200, 1 - w / 200 + t / 200]
+  const lift = (f / 100) * (64 / 255)
+  return gains
+    .map((g, i) => {
+      const r = [0, 0, 0, 0, g * 0.5 * (1 - slope) + lift]
+      r[i] = g * slope
+      return r
+    })
+    .concat([[0, 0, 0, 1, 0]]) as Affine
 }
 
 /**

@@ -20,6 +20,7 @@ import { containDialogTab, isTypingTarget, ownsNavigationKeys, shortcutsSuspende
 import { Notifications } from './ui/Notifications'
 import { Library } from './places/Library'
 import { redo, spreadSelection, undo } from './edit'
+import type { Spread } from './types'
 import { openNewAlbum } from './places/albums/NewAlbum'
 import { moveSpread, removePhotos, rotatePhotos, shuffleTemplate, turnTargets } from './plan_actions'
 import { editCurrentSpread, loadPlan, plan, startRender } from './render'
@@ -73,21 +74,26 @@ function isTyping(e: KeyboardEvent): boolean {
 }
 
 document.addEventListener('keydown', containDialogTab, true)
-document.addEventListener('keydown', (e) => {
-  if (shortcutsSuspended(e, !!document.querySelector('dialog[open]'), account.value?.state === 'allowed')) return
+/** ⌘1–⌘7 go to a place and ⌘, opens settings. True when the key was one of them. */
+function placeKey(e: KeyboardEvent): boolean {
   if (e.metaKey && !e.shiftKey && !e.altKey && /^[1-7]$/.test(e.key)) {
     const p = placeForKey(e.key)
     if (p) {
       e.preventDefault()
       goToPlace(p)
     }
-    return
+    return true
   }
   if (e.metaKey && e.key === ',') {
     e.preventDefault()
     openSettings()
-    return
+    return true
   }
+  return false
+}
+
+/** ⌘L / ⌘R turn the photos last picked, and ⌘Z / ⇧⌘Z undo and redo. True when the key was one of them. */
+function editKey(e: KeyboardEvent): boolean {
   // ⌘L / ⌘R turn the photos last picked (in the pool or on the spread) left or right, as in Preview.
   if (
     e.metaKey &&
@@ -100,14 +106,76 @@ document.addEventListener('keydown', (e) => {
   ) {
     e.preventDefault()
     void rotatePhotos(turnTargets(), e.key === 'l' ? -90 : 90)
-    return
+    return true
   }
   // Undo and redo work everywhere an album is open, except while typing (the field has its own).
   if (e.metaKey && !e.altKey && e.key.toLowerCase() === 'z' && album.value && !isTyping(e)) {
     e.preventDefault()
     void (e.shiftKey ? redo() : undo())
+    return true
+  }
+  return false
+}
+
+/** ⌘ commands: places, settings, turning photos, undo and redo. True when the key was one of them. */
+function commandKey(e: KeyboardEvent): boolean {
+  return placeKey(e) || editKey(e)
+}
+
+/** ⌥← ⌥→ move the current spread (on the plan only). */
+function moveSpreadKey(e: KeyboardEvent, s: Spread | null) {
+  if (place.value === 'plan' && s && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    e.preventDefault()
+    void moveSpread(s.n, s.n + (e.key === 'ArrowRight' ? 1 : -1))
+  }
+}
+
+/** Escape closes the template browser, else clears the spread's selection, else the pool's. */
+function escapeKey() {
+  if (templateBrowserOpen.value) templateBrowserOpen.value = false
+  else if (spreadSelection.value) spreadSelection.value = null
+  else {
+    poolSelection.value = new Set()
+    poolAnchor.value = null
+  }
+}
+
+/** Keys of the plan and review places: spreads with the arrows, and on the plan T, S, Return, Delete and Escape. */
+function planKey(e: KeyboardEvent): void {
+  const s = currentSpread.value
+  if (e.altKey) {
+    moveSpreadKey(e, s)
     return
   }
+  if (e.key === 'ArrowRight') {
+    e.preventDefault()
+    nextSpread(1)
+  } else if (e.key === 'ArrowLeft') {
+    e.preventDefault()
+    nextSpread(-1)
+  } else if (place.value !== 'plan' || !s) return
+  else if (e.key === 'Enter') {
+    e.preventDefault()
+    void editCurrentSpread()
+  } else if (e.key === 't' || e.key === 'T') {
+    e.preventDefault()
+    templateBrowserOpen.value = !templateBrowserOpen.value
+  } else if ((e.key === 's' || e.key === 'S') && s.photoIds.length) {
+    e.preventDefault()
+    void shuffleTemplate(s.n)
+  } else if (
+    (e.key === 'Backspace' || e.key === 'Delete') &&
+    spreadSelection.value &&
+    s.photoIds.includes(spreadSelection.value)
+  ) {
+    e.preventDefault()
+    void removePhotos(s.n, [spreadSelection.value])
+  } else if (e.key === 'Escape') escapeKey()
+}
+
+document.addEventListener('keydown', (e) => {
+  if (shortcutsSuspended(e, !!document.querySelector('dialog[open]'), account.value?.state === 'allowed')) return
+  if (commandKey(e)) return
   if (isTyping(e) || e.metaKey || e.ctrlKey) return
   if (
     ownsNavigationKeys(e.target) &&
@@ -116,48 +184,7 @@ document.addEventListener('keydown', (e) => {
     return
   // Moving a photo in its frame has its own keys (Return, Esc).
   if (frameAdjusting.value) return
-  if (place.value === 'plan' || place.value === 'review') {
-    const s = currentSpread.value
-    if (e.altKey) {
-      // ⌥← ⌥→ move the current spread.
-      if (place.value === 'plan' && s && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-        e.preventDefault()
-        void moveSpread(s.n, s.n + (e.key === 'ArrowRight' ? 1 : -1))
-      }
-      return
-    }
-    if (e.key === 'ArrowRight') {
-      e.preventDefault()
-      nextSpread(1)
-    } else if (e.key === 'ArrowLeft') {
-      e.preventDefault()
-      nextSpread(-1)
-    } else if (place.value !== 'plan' || !s) return
-    else if (e.key === 'Enter') {
-      e.preventDefault()
-      void editCurrentSpread()
-    } else if (e.key === 't' || e.key === 'T') {
-      e.preventDefault()
-      templateBrowserOpen.value = !templateBrowserOpen.value
-    } else if ((e.key === 's' || e.key === 'S') && s.photoIds.length) {
-      e.preventDefault()
-      void shuffleTemplate(s.n)
-    } else if (
-      (e.key === 'Backspace' || e.key === 'Delete') &&
-      spreadSelection.value &&
-      s.photoIds.includes(spreadSelection.value)
-    ) {
-      e.preventDefault()
-      void removePhotos(s.n, [spreadSelection.value])
-    } else if (e.key === 'Escape') {
-      if (templateBrowserOpen.value) templateBrowserOpen.value = false
-      else if (spreadSelection.value) spreadSelection.value = null
-      else {
-        poolSelection.value = new Set()
-        poolAnchor.value = null
-      }
-    }
-  }
+  if (place.value === 'plan' || place.value === 'review') planKey(e)
 })
 
 // Every interface error reaches the app's log, so a problem a user hits can be diagnosed.
@@ -190,6 +217,50 @@ class Boundary extends Component<{ children: ComponentChildren }, { error: Error
   }
 }
 
+/** Undo and redo from the menu: a text field's own, or else the album's. */
+function menuHistory(command: 'undo' | 'redo', typing: boolean) {
+  // In a text field the menu's Undo is the field's own; elsewhere it is the album's.
+  if (typing) document.execCommand(command)
+  else if (album.value) void (command === 'undo' ? undo() : redo())
+}
+
+/** The commands that need an open album: turning photos, the template browser and the inspector. */
+function albumMenuCommand(command: string, typing: boolean): boolean {
+  if (!album.value) return false
+  if ((command === 'rotateLeft' || command === 'rotateRight') && !typing) {
+    place.value = 'plan'
+    void rotatePhotos(turnTargets(), command === 'rotateLeft' ? -90 : 90)
+    return true
+  }
+  if (command === 'templates') {
+    place.value = 'plan'
+    templateBrowserOpen.value = !templateBrowserOpen.value
+    return true
+  }
+  if (command === 'inspector') {
+    place.value = 'plan'
+    toggleInspector()
+    return true
+  }
+  return false
+}
+
+/** One menu command, as if its button or key had been used. */
+function runMenuCommand(command: string, typing: boolean) {
+  if (command === 'undo' || command === 'redo') menuHistory(command, typing)
+  else if (command === 'about') openAbout()
+  else if (command === 'newAlbum') {
+    place.value = 'albums'
+    openNewAlbum()
+  } else if (command === 'openAlbum') {
+    place.value = 'albums'
+    void pickAndOpenAlbum()
+  } else if (command === 'editSpread') void editCurrentSpread()
+  else if (albumMenuCommand(command, typing)) return
+  else if (command.startsWith('place.')) goToPlace(command.slice(6) as Parameters<typeof goToPlace>[0])
+  else if (command === 'theme') setTheme(theme.value === 'studio-dark' ? 'studio-light' : 'studio-dark')
+}
+
 // The menu bar (the shell's album menu): each command as if its button or key was used.
 onEvent('menu', (d) => {
   const command = (d as { command: string }).command
@@ -200,30 +271,7 @@ onEvent('menu', (d) => {
       document.execCommand(command)
     return
   }
-  const typing = isTyping({ target: document.activeElement } as unknown as KeyboardEvent)
-  if (command === 'undo' || command === 'redo') {
-    // In a text field the menu's Undo is the field's own; elsewhere it is the album's.
-    if (typing) document.execCommand(command)
-    else if (album.value) void (command === 'undo' ? undo() : redo())
-  } else if (command === 'about') openAbout()
-  else if (command === 'newAlbum') {
-    place.value = 'albums'
-    openNewAlbum()
-  } else if (command === 'openAlbum') {
-    place.value = 'albums'
-    void pickAndOpenAlbum()
-  } else if (command === 'editSpread') void editCurrentSpread()
-  else if ((command === 'rotateLeft' || command === 'rotateRight') && album.value && !typing) {
-    place.value = 'plan'
-    void rotatePhotos(turnTargets(), command === 'rotateLeft' ? -90 : 90)
-  } else if (command.startsWith('place.')) goToPlace(command.slice(6) as Parameters<typeof goToPlace>[0])
-  else if (command === 'templates' && album.value) {
-    place.value = 'plan'
-    templateBrowserOpen.value = !templateBrowserOpen.value
-  } else if (command === 'inspector' && album.value) {
-    place.value = 'plan'
-    toggleInspector()
-  } else if (command === 'theme') setTheme(theme.value === 'studio-dark' ? 'studio-light' : 'studio-dark')
+  runMenuCommand(command, isTyping({ target: document.activeElement } as unknown as KeyboardEvent))
 })
 
 async function pickAndOpenAlbum() {

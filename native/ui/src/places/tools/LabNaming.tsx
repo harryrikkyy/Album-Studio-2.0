@@ -39,6 +39,238 @@ const ROLE_LABEL: Record<SheetRole, string> = { first: 'First', last: 'Last', co
 /** The last rename's reverse, kept while the app runs (leaving the tool doesn't lose it). */
 const lastRename = signal<{ folder: string; ops: RenameOp[] } | null>(null)
 
+function LabNote({ tiles, pages }: { tiles: NamingTile[]; pages: number }) {
+  const noFirst = !tiles.some((t) => t.role === 'first')
+  const noLast = !tiles.some((t) => t.role === 'last')
+  if (!noFirst && !noLast) return null
+  return (
+    <p class="lab-note">
+      {noFirst ? 'No first half sheet (00) chosen yet. ' : ''}
+      {noLast ? 'No last half sheet (zz) chosen yet. ' : ''}
+      {pages ? `${plural(pages, 'page sheet')} numbered in order.` : ''}
+    </p>
+  )
+}
+
+function LabSelectionBar({
+  sel,
+  fileName,
+  setRole,
+  setEffect,
+  canUndo,
+  busy,
+  onUndo,
+  renameLabel,
+  renameDisabled,
+  onRename,
+}: {
+  sel: NamingTile | null
+  fileName: string | undefined
+  setRole: (role: SheetRole) => void
+  setEffect: (effect: string | null) => void
+  canUndo: boolean
+  busy: boolean
+  onUndo: () => void
+  renameLabel: string
+  renameDisabled: boolean
+  onRename: () => void
+}) {
+  return (
+    <div class="lab-bar lab-bar--sel" aria-live="polite">
+      {sel ? (
+        <>
+          <span class="lab-bar__label">{fileName}</span>
+          <Segmented
+            label="Role"
+            value={sel.role}
+            onChange={setRole}
+            options={(['first', 'page', 'last', 'cover'] as SheetRole[]).map((r) => ({
+              value: r,
+              label: ROLE_LABEL[r],
+            }))}
+          />
+          {sel.role === 'page' ? (
+            <label class="select">
+              <span class="visually-hidden">Special lamination</span>
+              <select
+                value={sel.effect ?? ''}
+                onChange={(e) => setEffect((e.target as HTMLSelectElement).value || null)}
+              >
+                <option value="">No special lamination</option>
+                {EFFECTS.map((fx) => (
+                  <option value={fx}>{fx}</option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+        </>
+      ) : (
+        <span class="muted">
+          Click a sheet to give it a role or a special lamination. Drag sheets to reorder the pages.
+        </span>
+      )}
+      <span class="lab-bar__grow" />
+      {canUndo ? (
+        <Button variant="ghost" icon={<Undo2 size={14} />} disabled={busy} onClick={onUndo}>
+          Undo rename
+        </Button>
+      ) : null}
+      <Button variant="primary" disabled={renameDisabled} busy={busy} onClick={onRename}>
+        {renameLabel}
+      </Button>
+    </div>
+  )
+}
+
+function LabOrderBar({
+  name,
+  setName,
+  custom,
+  setCustom,
+  cover,
+  setCover,
+  hasCover,
+}: {
+  name: string
+  setName: (v: string) => void
+  custom: string | null
+  setCustom: (v: string | null) => void
+  cover: CoverPad | null
+  setCover: (v: CoverPad | null) => void
+  hasCover: boolean
+}) {
+  return (
+    <div class="lab-bar">
+      <label class="lab-field">
+        <span>Order</span>
+        <input
+          class="field"
+          type="text"
+          value={name}
+          placeholder="e.g. 256"
+          onInput={(e) => setName((e.target as HTMLInputElement).value)}
+          aria-label="Order name or number"
+        />
+      </label>
+      <span class="lab-group">
+        <span class="lab-bar__label">Pages</span>
+        <Segmented
+          label="Page names"
+          value={custom === null ? 'order' : 'custom'}
+          onChange={(v) => setCustom(v === 'custom' ? (custom ?? 'page') : null)}
+          options={[
+            { value: 'order', label: `${name.trim() || 'order'} (01)` },
+            { value: 'custom', label: 'Custom_001' },
+          ]}
+        />
+        {custom !== null ? (
+          <input
+            class="field lab-group__field"
+            type="text"
+            value={custom}
+            placeholder="Name"
+            onInput={(e) => setCustom((e.target as HTMLInputElement).value)}
+            aria-label="Custom page name"
+          />
+        ) : null}
+      </span>
+      <span class="lab-group">
+        <span class="lab-bar__label">Cover pad</span>
+        <label class="select">
+          <span class="visually-hidden">Lamination</span>
+          <select
+            value={cover?.lamination ?? ''}
+            disabled={!hasCover}
+            onChange={(e) =>
+              setCover({ lamination: (e.target as HTMLSelectElement).value, size: cover?.size ?? SIZES[0]! })
+            }
+          >
+            {!cover ? <option value="">Lamination</option> : null}
+            {LAMINATIONS.map((l) => (
+              <option value={l}>{l}</option>
+            ))}
+          </select>
+        </label>
+        <label class="select">
+          <span class="visually-hidden">Size</span>
+          <select
+            value={cover?.size ?? ''}
+            disabled={!hasCover}
+            onChange={(e) =>
+              setCover({
+                lamination: cover?.lamination ?? LAMINATIONS[0]!,
+                size: (e.target as HTMLSelectElement).value,
+              })
+            }
+          >
+            {!cover ? <option value="">Size</option> : null}
+            {SIZES.map((s) => (
+              <option value={s}>{s.replace('x', ' × ')}</option>
+            ))}
+          </select>
+        </label>
+      </span>
+    </div>
+  )
+}
+
+function LabTile({
+  t,
+  sheet: s,
+  next,
+  selected,
+  isSource,
+  onDragStart,
+  onDragEnd,
+  onDragOver,
+  onDrop,
+  onClick,
+}: {
+  t: NamingTile
+  sheet: Sheet | undefined
+  next: string | null | undefined
+  selected: boolean
+  isSource: boolean
+  onDragStart: (e: DragEvent) => void
+  onDragEnd: () => void
+  onDragOver: (e: DragEvent) => void
+  onDrop: (e: DragEvent) => void
+  onClick: () => void
+}) {
+  const changes = next !== null && next !== s?.baseName
+  return (
+    <button
+      type="button"
+      class={`lab-tile ${selected ? 'is-selected' : ''} ${isSource ? 'is-source' : ''}`}
+      aria-pressed={selected}
+      draggable
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onClick={onClick}
+    >
+      <span class="lab-tile__img">
+        {s?.thumb ? (
+          <img src={fileUrl(s.thumb)} alt="" loading="lazy" decoding="async" draggable={false} />
+        ) : (
+          <span class="muted">{s?.ext.slice(1).toUpperCase()}</span>
+        )}
+      </span>
+      <span class="lab-tile__name">
+        {next ?? (t.role === 'cover' ? 'Choose the pad’s lamination and size' : '')}
+        {s?.ext}
+      </span>
+      <span class="lab-tile__old">{changes ? `now ${s?.fileName}` : 'unchanged'}</span>
+      {t.role !== 'page' || t.effect ? (
+        <span class={`lab-tile__badge lab-tile__badge--${t.role}`}>
+          {t.role === 'page' ? t.effect : t.role === 'cover' ? 'Cover pad' : t.role === 'first' ? '00' : 'zz'}
+        </span>
+      ) : null}
+    </button>
+  )
+}
+
 export function LabNaming() {
   const a = album.value
   const [folder, setFolder] = useState<string | null>(stored<string | null>('as.labFolder', null))
@@ -223,152 +455,44 @@ export function LabNaming() {
         </div>
       ) : (
         <>
-          <div class="lab-bar">
-            <label class="lab-field">
-              <span>Order</span>
-              <input
-                class="field"
-                type="text"
-                value={name}
-                placeholder="e.g. 256"
-                onInput={(e) => setName((e.target as HTMLInputElement).value)}
-                aria-label="Order name or number"
-              />
-            </label>
-            <span class="lab-group">
-              <span class="lab-bar__label">Pages</span>
-              <Segmented
-                label="Page names"
-                value={custom === null ? 'order' : 'custom'}
-                onChange={(v) => setCustom(v === 'custom' ? (custom ?? 'page') : null)}
-                options={[
-                  { value: 'order', label: `${name.trim() || 'order'} (01)` },
-                  { value: 'custom', label: 'Custom_001' },
-                ]}
-              />
-              {custom !== null ? (
-                <input
-                  class="field lab-group__field"
-                  type="text"
-                  value={custom}
-                  placeholder="Name"
-                  onInput={(e) => setCustom((e.target as HTMLInputElement).value)}
-                  aria-label="Custom page name"
-                />
-              ) : null}
-            </span>
-            <span class="lab-group">
-              <span class="lab-bar__label">Cover pad</span>
-              <label class="select">
-                <span class="visually-hidden">Lamination</span>
-                <select
-                  value={cover?.lamination ?? ''}
-                  disabled={!coverTile}
-                  onChange={(e) =>
-                    setCover({ lamination: (e.target as HTMLSelectElement).value, size: cover?.size ?? SIZES[0]! })
-                  }
-                >
-                  {!cover ? <option value="">Lamination</option> : null}
-                  {LAMINATIONS.map((l) => (
-                    <option value={l}>{l}</option>
-                  ))}
-                </select>
-              </label>
-              <label class="select">
-                <span class="visually-hidden">Size</span>
-                <select
-                  value={cover?.size ?? ''}
-                  disabled={!coverTile}
-                  onChange={(e) =>
-                    setCover({
-                      lamination: cover?.lamination ?? LAMINATIONS[0]!,
-                      size: (e.target as HTMLSelectElement).value,
-                    })
-                  }
-                >
-                  {!cover ? <option value="">Size</option> : null}
-                  {SIZES.map((s) => (
-                    <option value={s}>{s.replace('x', ' × ')}</option>
-                  ))}
-                </select>
-              </label>
-            </span>
-          </div>
+          <LabOrderBar
+            name={name}
+            setName={setName}
+            custom={custom}
+            setCustom={setCustom}
+            cover={cover}
+            setCover={setCover}
+            hasCover={!!coverTile}
+          />
 
-          <div class="lab-bar lab-bar--sel" aria-live="polite">
-            {sel ? (
-              <>
-                <span class="lab-bar__label">{sheets.get(sel.path)?.fileName}</span>
-                <Segmented
-                  label="Role"
-                  value={sel.role}
-                  onChange={setRole}
-                  options={(['first', 'page', 'last', 'cover'] as SheetRole[]).map((r) => ({
-                    value: r,
-                    label: ROLE_LABEL[r],
-                  }))}
-                />
-                {sel.role === 'page' ? (
-                  <label class="select">
-                    <span class="visually-hidden">Special lamination</span>
-                    <select
-                      value={sel.effect ?? ''}
-                      onChange={(e) => setEffect((e.target as HTMLSelectElement).value || null)}
-                    >
-                      <option value="">No special lamination</option>
-                      {EFFECTS.map((fx) => (
-                        <option value={fx}>{fx}</option>
-                      ))}
-                    </select>
-                  </label>
-                ) : null}
-              </>
-            ) : (
-              <span class="muted">
-                Click a sheet to give it a role or a special lamination. Drag sheets to reorder the pages.
-              </span>
-            )}
-            <span class="lab-bar__grow" />
-            {undo ? (
-              <Button variant="ghost" icon={<Undo2 size={14} />} disabled={busy} onClick={revert}>
-                Undo rename
-              </Button>
-            ) : null}
-            <Button
-              variant="primary"
-              disabled={!ops.length || busy || loading || (!!coverTile && !cover)}
-              busy={busy}
-              onClick={rename}
-            >
-              {ops.length ? `Rename ${plural(ops.length, 'sheet')}` : 'Names are up to date'}
-            </Button>
-          </div>
-          {!tiles.some((t) => t.role === 'first') || !tiles.some((t) => t.role === 'last') ? (
-            <p class="lab-note">
-              {!tiles.some((t) => t.role === 'first') ? 'No first half sheet (00) chosen yet. ' : ''}
-              {!tiles.some((t) => t.role === 'last') ? 'No last half sheet (zz) chosen yet. ' : ''}
-              {pages ? `${plural(pages, 'page sheet')} numbered in order.` : ''}
-            </p>
-          ) : null}
-
+          <LabSelectionBar
+            sel={sel}
+            fileName={sel ? sheets.get(sel.path)?.fileName : undefined}
+            setRole={setRole}
+            setEffect={setEffect}
+            canUndo={!!undo}
+            busy={busy}
+            onUndo={revert}
+            renameLabel={ops.length ? `Rename ${plural(ops.length, 'sheet')}` : 'Names are up to date'}
+            renameDisabled={!ops.length || busy || loading || (!!coverTile && !cover)}
+            onRename={rename}
+          />
+          <LabNote tiles={tiles} pages={pages} />
           {loading && !tiles.length ? (
             <p class="muted lab-note">Reading the folder…</p>
           ) : (
             <ol class="lab-grid" aria-label="Sheets">
               {tiles.map((t) => {
-                const s = sheets.get(t.path)
+                const sheet = sheets.get(t.path)
                 const next = names.get(t.path)
-                const changes = next !== null && next !== s?.baseName
                 return (
                   <li key={t.path}>
-                    <button
-                      type="button"
-                      class={
-                        `lab-tile ${selected === t.path ? 'is-selected' : ''} ` +
-                        `${dragFrom === t.path ? 'is-source' : ''}`
-                      }
-                      aria-pressed={selected === t.path}
-                      draggable
+                    <LabTile
+                      t={t}
+                      sheet={sheet}
+                      next={next}
+                      selected={selected === t.path}
+                      isSource={dragFrom === t.path}
                       onDragStart={(e) => {
                         setDragFrom(t.path)
                         e.dataTransfer?.setData('text/plain', t.path)
@@ -383,31 +507,7 @@ export function LabNaming() {
                         setDragFrom(null)
                       }}
                       onClick={() => setSelected(selected === t.path ? null : t.path)}
-                    >
-                      <span class="lab-tile__img">
-                        {s?.thumb ? (
-                          <img src={fileUrl(s.thumb)} alt="" loading="lazy" decoding="async" draggable={false} />
-                        ) : (
-                          <span class="muted">{s?.ext.slice(1).toUpperCase()}</span>
-                        )}
-                      </span>
-                      <span class="lab-tile__name">
-                        {next ?? (t.role === 'cover' ? 'Choose the pad’s lamination and size' : '')}
-                        {s?.ext}
-                      </span>
-                      <span class="lab-tile__old">{changes ? `now ${s?.fileName}` : 'unchanged'}</span>
-                      {t.role !== 'page' || t.effect ? (
-                        <span class={`lab-tile__badge lab-tile__badge--${t.role}`}>
-                          {t.role === 'page'
-                            ? t.effect
-                            : t.role === 'cover'
-                              ? 'Cover pad'
-                              : t.role === 'first'
-                                ? '00'
-                                : 'zz'}
-                        </span>
-                      ) : null}
-                    </button>
+                    />
                   </li>
                 )
               })}

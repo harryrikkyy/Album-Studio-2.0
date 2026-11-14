@@ -72,6 +72,287 @@ function ProgressView({ p, name }: { p: Progress | null; name: string }) {
   )
 }
 
+function PhotosSection({
+  folders,
+  setFolders,
+  addFolders,
+}: {
+  folders: FolderInfo[]
+  setFolders: (v: FolderInfo[]) => void
+  addFolders: () => void
+}) {
+  return (
+    <section class="na-section" aria-labelledby="na-photos">
+      <div class="na-section__head">
+        <h3 id="na-photos">
+          <Images size={15} /> Photos
+        </h3>
+        <Button size="sm" icon={<FolderPlus size={14} />} onClick={addFolders}>
+          Add folders…
+        </Button>
+      </div>
+      {folders.length ? (
+        <ul class="na-folders">
+          {folders.map((f) => (
+            <li key={f.path} class={f.exists ? '' : 'is-missing'}>
+              <span class="na-folders__samples" aria-hidden="true">
+                {f.samples.slice(0, 3).map((s) => (
+                  <img src={fileUrl(s)} alt="" loading="lazy" />
+                ))}
+                {!f.samples.length ? <Images size={18} /> : null}
+              </span>
+              <span class="na-folders__text">
+                <span class="na-folders__name">{f.name}</span>
+                <span class="na-folders__meta">
+                  {f.exists ? (
+                    <>
+                      {plural(f.photos, 'photo')}
+                      {f.raws ? ` · ${f.raws} RAW` : ''} ·{' '}
+                      {f.missing ? `${f.missing} need thumbnails` : 'thumbnails ready'}
+                    </>
+                  ) : (
+                    'Not there — drive disconnected?'
+                  )}
+                </span>
+                <span class="na-folders__path mono" title={f.path}>
+                  {shortPath(f.path, 3)}
+                </span>
+              </span>
+              <IconButton
+                label={`Remove ${f.name}`}
+                onClick={() => setFolders(folders.filter((x) => x.path !== f.path))}
+              >
+                <X size={14} />
+              </IconButton>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <button type="button" class="na-drop" onClick={addFolders}>
+          <FolderPlus size={22} strokeWidth={1.5} />
+          <span>Choose the shoot’s photo folders</span>
+          <span class="na-drop__hint">JPEG, TIFF, HEIC and camera RAW. You can add several folders.</span>
+        </button>
+      )}
+    </section>
+  )
+}
+
+function CollectionsSection({
+  collections,
+  chosen,
+  setChosen,
+  addCollection,
+}: {
+  collections: Collection[] | null
+  chosen: Set<string>
+  setChosen: (v: Set<string>) => void
+  addCollection: () => void
+}) {
+  return (
+    <section class="na-section" aria-labelledby="na-templates">
+      <div class="na-section__head">
+        <h3 id="na-templates">
+          <LayoutTemplate size={15} /> Template collections
+        </h3>
+        <Button size="sm" icon={<FolderPlus size={14} />} onClick={addCollection}>
+          Add collection…
+        </Button>
+      </div>
+      {collections === null ? (
+        <p class="muted">Looking at your earlier albums…</p>
+      ) : collections.length ? (
+        <ul class="na-colls">
+          {collections.map((c) => (
+            <li key={c.path}>
+              <label class={`check ${c.exists && c.templates ? '' : 'is-disabled'}`} title={c.path}>
+                <input
+                  type="checkbox"
+                  disabled={!c.exists || !c.templates}
+                  checked={chosen.has(c.path)}
+                  onChange={(e) => {
+                    const next = new Set(chosen)
+                    if ((e.target as HTMLInputElement).checked) next.add(c.path)
+                    else next.delete(c.path)
+                    setChosen(next)
+                  }}
+                />
+                <span>
+                  {c.name} <span class="count">{c.exists ? plural(c.templates, 'template') : 'not connected'}</span>
+                  {c.albums.length ? (
+                    <span class="check__hint">
+                      Used by {c.albums.slice(0, 3).join(', ')}
+                      {c.albums.length > 3 ? ` and ${c.albums.length - 3} more` : ''}
+                    </span>
+                  ) : null}
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p class="muted">No collections yet. Add the folder of template PSDs you design with.</p>
+      )}
+    </section>
+  )
+}
+
+function FieldsSection({
+  name,
+  setName,
+  setNameTouched,
+  parent,
+  setParent,
+  output,
+  setOutput,
+}: {
+  name: string
+  setName: (v: string) => void
+  setNameTouched: (v: boolean) => void
+  parent: string | null
+  setParent: (v: string | null) => void
+  output: string | null
+  setOutput: (v: string | null) => void
+}) {
+  return (
+    <section class="na-grid">
+      <label class="na-field">
+        <span class="na-field__label">Name</span>
+        <input
+          class="field field--wide"
+          type="text"
+          value={name}
+          placeholder="Wedding Album"
+          onInput={(e) => {
+            setName((e.target as HTMLInputElement).value)
+            setNameTouched(true)
+          }}
+        />
+      </label>
+      <div class="na-field">
+        <span class="na-field__label">Save in</span>
+        <span class="na-path">
+          <span class="mono" title={parent ?? ''}>
+            {parent ? shortPath(parent, 3) : 'Not chosen'}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={async () => {
+              const [p] = await pickFolders('Where to save the album', parent, false)
+              if (p) setParent(p)
+            }}
+          >
+            Change…
+          </Button>
+        </span>
+      </div>
+      <div class="na-field">
+        <span class="na-field__label">Print sheets</span>
+        <span class="na-path">
+          <span class="mono" title={output ?? ''}>
+            {output ? shortPath(output, 3) : `In the album, “exports”`}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={async () => {
+              const [p] = await pickFolders('Where print sheets go', output ?? parent, false)
+              if (p) setOutput(p)
+            }}
+          >
+            Change…
+          </Button>
+          {output ? (
+            <Button size="sm" variant="ghost" onClick={() => setOutput(null)}>
+              Default
+            </Button>
+          ) : null}
+        </span>
+      </div>
+    </section>
+  )
+}
+
+function PlanChoice({
+  plan,
+  setPlan,
+  spreads,
+  setSpreads,
+  setSpreadsTouched,
+  photos,
+}: {
+  plan: boolean
+  setPlan: (v: boolean) => void
+  spreads: number
+  setSpreads: (v: number) => void
+  setSpreadsTouched: (v: boolean) => void
+  photos: number
+}) {
+  return (
+    <fieldset class="choice">
+      <legend class="visually-hidden">First plan</legend>
+      <label class={`choice__row ${plan ? 'is-on' : ''}`}>
+        <input type="radio" name="plan" checked={plan} onChange={() => setPlan(true)} />
+        <span class="choice__text">Plan</span>
+        <input
+          class="field field--num"
+          type="number"
+          min={1}
+          max={999}
+          value={spreads}
+          aria-label="Spreads"
+          onFocus={() => setPlan(true)}
+          onInput={(e) => {
+            setSpreadsTouched(true)
+            setSpreads(Math.floor(Number((e.target as HTMLInputElement).value) || 0))
+          }}
+        />
+        <span class="choice__text">spreads now, in capture order</span>
+        {photos && spreads ? (
+          <span class="choice__hint">≈ {plural(Math.max(1, Math.round(photos / spreads)), 'photo')} each</span>
+        ) : null}
+      </label>
+      <label class={`choice__row ${!plan ? 'is-on' : ''}`}>
+        <input type="radio" name="plan" checked={!plan} onChange={() => setPlan(false)} />
+        <span class="choice__text">Start empty and place photos myself</span>
+      </label>
+    </fieldset>
+  )
+}
+
+function DialogActions({
+  hasFolders,
+  problems,
+  summary,
+}: {
+  hasFolders: boolean
+  problems: string[]
+  summary: { photos: number; raws: number; templates: number; missing: number }
+}) {
+  return (
+    <div class="dialog__actions dialog__actions--split">
+      <span class={`dialog__summary ${hasFolders && problems.length ? 'is-todo' : ''}`} aria-live="polite">
+        {!hasFolders ? null : problems.length ? (
+          problems[0]
+        ) : (
+          <>
+            {plural(summary.photos, 'photo')}
+            {summary.raws ? ` (${summary.raws} RAW)` : ''} · {plural(summary.templates, 'template')}
+            {summary.missing ? ` · ${plural(summary.missing, 'thumbnail')} to make` : ''}
+          </>
+        )}
+      </span>
+      <Button variant="ghost" onClick={() => (open.value = false)}>
+        Cancel
+      </Button>
+      <Button variant="primary" type="submit" disabled={problems.length > 0}>
+        Create album
+      </Button>
+    </div>
+  )
+}
+
 export function NewAlbumDialog() {
   const ref = useRef<HTMLDialogElement>(null)
   const [folders, setFolders] = useState<FolderInfo[]>([])
@@ -238,191 +519,33 @@ export function NewAlbumDialog() {
             </IconButton>
           </div>
 
-          <section class="na-section" aria-labelledby="na-photos">
-            <div class="na-section__head">
-              <h3 id="na-photos">
-                <Images size={15} /> Photos
-              </h3>
-              <Button size="sm" icon={<FolderPlus size={14} />} onClick={addFolders}>
-                Add folders…
-              </Button>
-            </div>
-            {folders.length ? (
-              <ul class="na-folders">
-                {folders.map((f) => (
-                  <li key={f.path} class={f.exists ? '' : 'is-missing'}>
-                    <span class="na-folders__samples" aria-hidden="true">
-                      {f.samples.slice(0, 3).map((s) => (
-                        <img src={fileUrl(s)} alt="" loading="lazy" />
-                      ))}
-                      {!f.samples.length ? <Images size={18} /> : null}
-                    </span>
-                    <span class="na-folders__text">
-                      <span class="na-folders__name">{f.name}</span>
-                      <span class="na-folders__meta">
-                        {f.exists ? (
-                          <>
-                            {plural(f.photos, 'photo')}
-                            {f.raws ? ` · ${f.raws} RAW` : ''} ·{' '}
-                            {f.missing ? `${f.missing} need thumbnails` : 'thumbnails ready'}
-                          </>
-                        ) : (
-                          'Not there — drive disconnected?'
-                        )}
-                      </span>
-                      <span class="na-folders__path mono" title={f.path}>
-                        {shortPath(f.path, 3)}
-                      </span>
-                    </span>
-                    <IconButton
-                      label={`Remove ${f.name}`}
-                      onClick={() => setFolders(folders.filter((x) => x.path !== f.path))}
-                    >
-                      <X size={14} />
-                    </IconButton>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <button type="button" class="na-drop" onClick={addFolders}>
-                <FolderPlus size={22} strokeWidth={1.5} />
-                <span>Choose the shoot’s photo folders</span>
-                <span class="na-drop__hint">JPEG, TIFF, HEIC and camera RAW. You can add several folders.</span>
-              </button>
-            )}
-          </section>
+          <PhotosSection folders={folders} setFolders={setFolders} addFolders={addFolders} />
 
-          <section class="na-section" aria-labelledby="na-templates">
-            <div class="na-section__head">
-              <h3 id="na-templates">
-                <LayoutTemplate size={15} /> Template collections
-              </h3>
-              <Button size="sm" icon={<FolderPlus size={14} />} onClick={addCollection}>
-                Add collection…
-              </Button>
-            </div>
-            {collections === null ? (
-              <p class="muted">Looking at your earlier albums…</p>
-            ) : collections.length ? (
-              <ul class="na-colls">
-                {collections.map((c) => (
-                  <li key={c.path}>
-                    <label class={`check ${c.exists && c.templates ? '' : 'is-disabled'}`} title={c.path}>
-                      <input
-                        type="checkbox"
-                        disabled={!c.exists || !c.templates}
-                        checked={chosen.has(c.path)}
-                        onChange={(e) => {
-                          const next = new Set(chosen)
-                          if ((e.target as HTMLInputElement).checked) next.add(c.path)
-                          else next.delete(c.path)
-                          setChosen(next)
-                        }}
-                      />
-                      <span>
-                        {c.name}{' '}
-                        <span class="count">{c.exists ? plural(c.templates, 'template') : 'not connected'}</span>
-                        {c.albums.length ? (
-                          <span class="check__hint">
-                            Used by {c.albums.slice(0, 3).join(', ')}
-                            {c.albums.length > 3 ? ` and ${c.albums.length - 3} more` : ''}
-                          </span>
-                        ) : null}
-                      </span>
-                    </label>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p class="muted">No collections yet. Add the folder of template PSDs you design with.</p>
-            )}
-          </section>
+          <CollectionsSection
+            collections={collections}
+            chosen={chosen}
+            setChosen={setChosen}
+            addCollection={addCollection}
+          />
 
-          <section class="na-grid">
-            <label class="na-field">
-              <span class="na-field__label">Name</span>
-              <input
-                class="field field--wide"
-                type="text"
-                value={name}
-                placeholder="Wedding Album"
-                onInput={(e) => {
-                  setName((e.target as HTMLInputElement).value)
-                  setNameTouched(true)
-                }}
-              />
-            </label>
-            <div class="na-field">
-              <span class="na-field__label">Save in</span>
-              <span class="na-path">
-                <span class="mono" title={parent ?? ''}>
-                  {parent ? shortPath(parent, 3) : 'Not chosen'}
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={async () => {
-                    const [p] = await pickFolders('Where to save the album', parent, false)
-                    if (p) setParent(p)
-                  }}
-                >
-                  Change…
-                </Button>
-              </span>
-            </div>
-            <div class="na-field">
-              <span class="na-field__label">Print sheets</span>
-              <span class="na-path">
-                <span class="mono" title={output ?? ''}>
-                  {output ? shortPath(output, 3) : `In the album, “exports”`}
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={async () => {
-                    const [p] = await pickFolders('Where print sheets go', output ?? parent, false)
-                    if (p) setOutput(p)
-                  }}
-                >
-                  Change…
-                </Button>
-                {output ? (
-                  <Button size="sm" variant="ghost" onClick={() => setOutput(null)}>
-                    Default
-                  </Button>
-                ) : null}
-              </span>
-            </div>
-          </section>
+          <FieldsSection
+            name={name}
+            setName={setName}
+            setNameTouched={setNameTouched}
+            parent={parent}
+            setParent={setParent}
+            output={output}
+            setOutput={setOutput}
+          />
 
-          <fieldset class="choice">
-            <legend class="visually-hidden">First plan</legend>
-            <label class={`choice__row ${plan ? 'is-on' : ''}`}>
-              <input type="radio" name="plan" checked={plan} onChange={() => setPlan(true)} />
-              <span class="choice__text">Plan</span>
-              <input
-                class="field field--num"
-                type="number"
-                min={1}
-                max={999}
-                value={spreads}
-                aria-label="Spreads"
-                onFocus={() => setPlan(true)}
-                onInput={(e) => {
-                  setSpreadsTouched(true)
-                  setSpreads(Math.floor(Number((e.target as HTMLInputElement).value) || 0))
-                }}
-              />
-              <span class="choice__text">spreads now, in capture order</span>
-              {photos && spreads ? (
-                <span class="choice__hint">≈ {plural(Math.max(1, Math.round(photos / spreads)), 'photo')} each</span>
-              ) : null}
-            </label>
-            <label class={`choice__row ${!plan ? 'is-on' : ''}`}>
-              <input type="radio" name="plan" checked={!plan} onChange={() => setPlan(false)} />
-              <span class="choice__text">Start empty and place photos myself</span>
-            </label>
-          </fieldset>
+          <PlanChoice
+            plan={plan}
+            setPlan={setPlan}
+            spreads={spreads}
+            setSpreads={setSpreads}
+            setSpreadsTouched={setSpreadsTouched}
+            photos={photos}
+          />
 
           {error ? (
             <p class="dialog__error" role="alert">
@@ -430,25 +553,11 @@ export function NewAlbumDialog() {
             </p>
           ) : null}
 
-          <div class="dialog__actions dialog__actions--split">
-            <span class={`dialog__summary ${folders.length && problems.length ? 'is-todo' : ''}`} aria-live="polite">
-              {!folders.length ? null : problems.length ? (
-                problems[0]
-              ) : (
-                <>
-                  {plural(photos, 'photo')}
-                  {raws ? ` (${raws} RAW)` : ''} · {plural(templates, 'template')}
-                  {missing ? ` · ${plural(missing, 'thumbnail')} to make` : ''}
-                </>
-              )}
-            </span>
-            <Button variant="ghost" onClick={() => (open.value = false)}>
-              Cancel
-            </Button>
-            <Button variant="primary" type="submit" disabled={problems.length > 0}>
-              Create album
-            </Button>
-          </div>
+          <DialogActions
+            hasFolders={folders.length > 0}
+            problems={problems}
+            summary={{ photos, raws, templates, missing }}
+          />
         </form>
       )}
     </dialog>

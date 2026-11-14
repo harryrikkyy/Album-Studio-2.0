@@ -9,7 +9,7 @@ import { allowDrop, dragging, endDrag, payloadOf, startDrag, type DragPayload } 
 import { proofPending, proofUrl, spreadSelection } from '../../edit'
 import { addPhotos, placePhoto, removePhotos, replacePhoto, rotatePhotos, swapPhotos } from '../../plan_actions'
 import { album, frameAdjusting, hoveredPhoto, selectionFocus } from '../../state'
-import type { Spread } from '../../types'
+import type { Photo, Spread } from '../../types'
 import { FrameAdjust } from './FrameAdjust'
 
 interface LayoutFrame {
@@ -77,13 +77,201 @@ function frameAction(p: DragPayload | null, f: LayoutFrame, n: number): string |
   return elsewhere ? 'Swap' : 'Replace'
 }
 
+/** The classes of a frame's hit area: empty, selected, hovered, drop target, or the photo being dragged. */
+function frameClass(f: LayoutFrame, n: number, sel: string | null, over: Target, drag: DragPayload | null): string {
+  return (
+    `frame-hit ${f.photoId ? '' : 'is-empty'} ${sel && sel === f.photoId ? 'is-selected' : ''} ` +
+    `${hoveredPhoto.value && hoveredPhoto.value === f.photoId ? 'is-hovered' : ''} ` +
+    `${over === f.z ? 'is-over' : ''} ` +
+    `${drag?.kind === 'photos' && drag.from?.n === n && drag.ids[0] === f.photoId ? 'is-source' : ''}`
+  )
+}
+
+/** The photo's title on its frame: how to swap it, or which empty frame this is. */
+function frameTitle(f: LayoutFrame, photo: Photo | null | undefined): string {
+  return photo
+    ? `${photo.base} — drag to swap or take off; drop a photo here to replace it`
+    : `Empty ${f.orient === 'h' ? 'landscape' : 'portrait'} frame`
+}
+
+/** Frame `f` of the spread: a hit area over the preview that selects, swaps, takes drops and offers its tools. */
+function FrameHit({
+  f,
+  s,
+  sel,
+  over,
+  setOver,
+  drag,
+  adjusting,
+  setAdjusting,
+  onFrameDrop,
+}: {
+  f: LayoutFrame
+  s: Spread
+  sel: string | null
+  over: Target
+  setOver: (t: Target) => void
+  drag: DragPayload | null
+  adjusting: boolean
+  setAdjusting: (id: string | null) => void
+  onFrameDrop: (e: DragEvent, f: LayoutFrame) => void
+}) {
+  const a = album.value!
+  const act = drag ? frameAction(drag, f, s.n) : null
+  const photo = f.photoId ? a.photos[f.photoId] : null
+  return (
+    <div
+      class={frameClass(f, s.n, sel, over, drag)}
+      style={{ left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` }}
+      title={frameTitle(f, photo)}
+      draggable={!!f.photoId}
+      onDragStart={(e) => {
+        if (f.photoId) startDrag(e, { kind: 'photos', ids: [f.photoId], from: { n: s.n } })
+      }}
+      onDragEnd={endDrag}
+      onDragOver={(e) => {
+        const p = payloadOf(e)
+        if (!frameAction(p, f, s.n)) return // falls through to the spread
+        e.stopPropagation()
+        allowDrop(e)
+        if (over !== f.z) setOver(f.z)
+      }}
+      onDrop={(e) => {
+        if (frameAction(payloadOf(e), f, s.n)) onFrameDrop(e, f)
+      }}
+      onClick={() => {
+        selectionFocus.value = 'spread'
+        spreadSelection.value = f.photoId === sel ? null : f.photoId
+      }}
+      onDblClick={() => {
+        if (photo) {
+          selectionFocus.value = 'spread'
+          spreadSelection.value = photo.id
+          setAdjusting(photo.id)
+        }
+      }}
+      onMouseEnter={() => (hoveredPhoto.value = f.photoId)}
+      onMouseLeave={() => (hoveredPhoto.value = null)}
+    >
+      {over === f.z && act ? <span class="frame-hit__label">{act}</span> : null}
+      {sel && sel === f.photoId && !drag && photo && !adjusting ? (
+        <FrameTools photo={photo} n={s.n} setAdjusting={setAdjusting} />
+      ) : null}
+    </div>
+  )
+}
+
+/** The buttons over the selected photo's frame: move and zoom, turn either way, take off. */
+function FrameTools({
+  photo,
+  n,
+  setAdjusting,
+}: {
+  photo: Photo
+  n: number
+  setAdjusting: (id: string | null) => void
+}) {
+  return (
+    <span
+      class="frame-tools"
+      role="presentation"
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onDblClick={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        class="frame-tools__btn"
+        title="Move and zoom in the frame (double-click the photo)"
+        aria-label={`Move and zoom ${photo.base} in its frame`}
+        onClick={() => setAdjusting(photo.id)}
+      >
+        <Crop size={13} />
+      </button>
+      <button
+        type="button"
+        class="frame-tools__btn"
+        title="Turn left (⌘L)"
+        aria-label={`Turn ${photo.base} left`}
+        onClick={() => void rotatePhotos([photo.id], -90)}
+      >
+        <RotateCcw size={13} />
+      </button>
+      <button
+        type="button"
+        class="frame-tools__btn"
+        title="Turn right (⌘R)"
+        aria-label={`Turn ${photo.base} right`}
+        onClick={() => void rotatePhotos([photo.id], 90)}
+      >
+        <RotateCw size={13} />
+      </button>
+      <button
+        type="button"
+        class="frame-tools__btn"
+        title="Take off this spread (⌫)"
+        aria-label={`Take ${photo.base} off this spread`}
+        onClick={() => void removePhotos(n, [photo.id])}
+      >
+        <X size={13} />
+      </button>
+    </span>
+  )
+}
+
+/** What the spread area shows while there is no preview: why, and what to do about it. */
+function SpreadPlaceholder({ s, ar, dropping }: { s: Spread; ar: number; dropping: boolean }) {
+  if (s.template && !s.template.file)
+    return (
+      <div class={`spread-empty ${dropping ? 'is-drop' : ''}`}>
+        <FileWarning size={30} strokeWidth={1.3} />
+        <p class="spread-empty__title">The template isn’t on disk</p>
+        <p class="spread-empty__text">
+          {s.template.name ?? 'This spread’s template'} wasn’t found in the album’s template collections. Connect the
+          drive it is on, or pick another template.
+        </p>
+      </div>
+    )
+  if (s.template)
+    return (
+      <div class="spread spread--skeleton" style={{ '--ar': ar }} role="status">
+        <span class="spread__busy">
+          <LoaderCircle size={13} /> Drawing the preview
+        </span>
+      </div>
+    )
+  return (
+    <div class={`spread-empty ${dropping ? 'is-drop' : ''}`}>
+      <ImagePlus size={30} strokeWidth={1.3} />
+      <p class="spread-empty__title">
+        {s.photoIds.length ? `Spread ${s.n} has no template` : `Spread ${s.n} is empty`}
+      </p>
+      <p class="spread-empty__text">
+        {s.photoIds.length
+          ? 'Pick one under Templates, or add a photo and a fitting one is chosen for you.'
+          : 'Drag photos here from the left, or double-click them.'}
+      </p>
+    </div>
+  )
+}
+
+/** Width ÷ height of the spread's template; a wide default until its layout has loaded. */
+function layoutAspect(layout: Layout | null): number {
+  return layout?.width && layout.height ? layout.width / layout.height : 3
+}
+
+/** The picture to show: the spread's preview, else the template's backdrop, else nothing yet. */
+function previewImage(s: Spread, layout: Layout | null): string | undefined {
+  return s.proof ? proofUrl(s) : layout?.backdrop ? fileUrl(layout.backdrop) : undefined
+}
+
 export function SpreadView({ s }: { s: Spread }) {
   const a = album.value!
   const layout = useLayout(a.path, s)
   const [over, setOver] = useState<Target>(null)
   const pending = proofPending.value.has(s.n)
   const drag = dragging.value
-  const ar = layout?.width && layout.height ? layout.width / layout.height : 3
+  const ar = layoutAspect(layout)
   const sel = spreadSelection.value
   // The photo being moved/zoomed in its frame, and the spread's size on screen.
   const adjusting = frameAdjusting.value
@@ -136,7 +324,7 @@ export function SpreadView({ s }: { s: Spread }) {
     else void replacePhoto(s.n, f.photoId!, id)
   }
 
-  const img = s.proof ? proofUrl(s) : layout?.backdrop ? fileUrl(layout.backdrop) : undefined
+  const img = previewImage(s, layout)
   const count = drag?.kind === 'photos' ? drag.ids.length : 0
 
   return (
@@ -158,103 +346,20 @@ export function SpreadView({ s }: { s: Spread }) {
           style={{ '--ar': ar }}
         >
           <img class="spread__img" src={img} alt={`Spread ${s.n}`} decoding="async" draggable={false} />
-          {layout?.frames.map((f) => {
-            const act = drag ? frameAction(drag, f, s.n) : null
-            const photo = f.photoId ? a.photos[f.photoId] : null
-            return (
-              <div
-                key={f.z}
-                class={
-                  `frame-hit ${f.photoId ? '' : 'is-empty'} ${sel && sel === f.photoId ? 'is-selected' : ''} ` +
-                  `${hoveredPhoto.value && hoveredPhoto.value === f.photoId ? 'is-hovered' : ''} ` +
-                  `${over === f.z ? 'is-over' : ''} ` +
-                  `${drag?.kind === 'photos' && drag.from?.n === s.n && drag.ids[0] === f.photoId ? 'is-source' : ''}`
-                }
-                style={{ left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` }}
-                title={
-                  photo
-                    ? `${photo.base} — drag to swap or take off; drop a photo here to replace it`
-                    : `Empty ${f.orient === 'h' ? 'landscape' : 'portrait'} frame`
-                }
-                draggable={!!f.photoId}
-                onDragStart={(e) => {
-                  if (f.photoId) startDrag(e, { kind: 'photos', ids: [f.photoId], from: { n: s.n } })
-                }}
-                onDragEnd={endDrag}
-                onDragOver={(e) => {
-                  const p = payloadOf(e)
-                  if (!frameAction(p, f, s.n)) return // falls through to the spread
-                  e.stopPropagation()
-                  allowDrop(e)
-                  if (over !== f.z) setOver(f.z)
-                }}
-                onDrop={(e) => {
-                  if (frameAction(payloadOf(e), f, s.n)) onFrameDrop(e, f)
-                }}
-                onClick={() => {
-                  selectionFocus.value = 'spread'
-                  spreadSelection.value = f.photoId === sel ? null : f.photoId
-                }}
-                onDblClick={() => {
-                  if (photo) {
-                    selectionFocus.value = 'spread'
-                    spreadSelection.value = photo.id
-                    setAdjusting(photo.id)
-                  }
-                }}
-                onMouseEnter={() => (hoveredPhoto.value = f.photoId)}
-                onMouseLeave={() => (hoveredPhoto.value = null)}
-              >
-                {over === f.z && act ? <span class="frame-hit__label">{act}</span> : null}
-                {sel && sel === f.photoId && !drag && photo && !adjustFrame ? (
-                  <span
-                    class="frame-tools"
-                    role="presentation"
-                    onClick={(e) => e.stopPropagation()}
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onDblClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      class="frame-tools__btn"
-                      title="Move and zoom in the frame (double-click the photo)"
-                      aria-label={`Move and zoom ${photo.base} in its frame`}
-                      onClick={() => setAdjusting(photo.id)}
-                    >
-                      <Crop size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      class="frame-tools__btn"
-                      title="Turn left (⌘L)"
-                      aria-label={`Turn ${photo.base} left`}
-                      onClick={() => void rotatePhotos([photo.id], -90)}
-                    >
-                      <RotateCcw size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      class="frame-tools__btn"
-                      title="Turn right (⌘R)"
-                      aria-label={`Turn ${photo.base} right`}
-                      onClick={() => void rotatePhotos([photo.id], 90)}
-                    >
-                      <RotateCw size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      class="frame-tools__btn"
-                      title="Take off this spread (⌫)"
-                      aria-label={`Take ${photo.base} off this spread`}
-                      onClick={() => void removePhotos(s.n, [photo.id])}
-                    >
-                      <X size={13} />
-                    </button>
-                  </span>
-                ) : null}
-              </div>
-            )
-          })}
+          {layout?.frames.map((f) => (
+            <FrameHit
+              key={f.z}
+              f={f}
+              s={s}
+              sel={sel}
+              over={over}
+              setOver={setOver}
+              drag={drag}
+              adjusting={!!adjustFrame}
+              setAdjusting={setAdjusting}
+              onFrameDrop={onFrameDrop}
+            />
+          ))}
           {(() => {
             const f = adjustFrame
             const photo = f?.photoId ? a.photos[f.photoId] : null
@@ -284,33 +389,8 @@ export function SpreadView({ s }: { s: Spread }) {
             </span>
           ) : null}
         </div>
-      ) : s.template && !s.template.file ? (
-        <div class={`spread-empty ${over === 'spread' ? 'is-drop' : ''}`}>
-          <FileWarning size={30} strokeWidth={1.3} />
-          <p class="spread-empty__title">The template isn’t on disk</p>
-          <p class="spread-empty__text">
-            {s.template.name ?? 'This spread’s template'} wasn’t found in the album’s template collections. Connect the
-            drive it is on, or pick another template.
-          </p>
-        </div>
-      ) : s.template ? (
-        <div class="spread spread--skeleton" style={{ '--ar': ar }} role="status">
-          <span class="spread__busy">
-            <LoaderCircle size={13} /> Drawing the preview
-          </span>
-        </div>
       ) : (
-        <div class={`spread-empty ${over === 'spread' ? 'is-drop' : ''}`}>
-          <ImagePlus size={30} strokeWidth={1.3} />
-          <p class="spread-empty__title">
-            {s.photoIds.length ? `Spread ${s.n} has no template` : `Spread ${s.n} is empty`}
-          </p>
-          <p class="spread-empty__text">
-            {s.photoIds.length
-              ? 'Pick one under Templates, or add a photo and a fitting one is chosen for you.'
-              : 'Drag photos here from the left, or double-click them.'}
-          </p>
-        </div>
+        <SpreadPlaceholder s={s} ar={ar} dropping={over === 'spread'} />
       )}
     </div>
   )

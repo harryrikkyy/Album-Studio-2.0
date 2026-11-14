@@ -9,11 +9,110 @@ import { fileUrl } from '../../bridge'
 import { autoTemplate, loadTemplates, setAutoTemplate, templates, templatesError } from '../../edit'
 import { plural, signature, templateLabel } from '../../format'
 import { placeWithTemplate, setTemplate, shuffleTemplate } from '../../plan_actions'
-import { albumShape, filterTemplates, selectionSlots, shapeOf, sizeWords, slotsOf } from '../../plan_logic'
+import {
+  albumShape,
+  filterTemplates,
+  selectionSlots,
+  shapeOf,
+  sizeWords,
+  slotsOf,
+  type Template,
+} from '../../plan_logic'
 import { album, currentSpread, poolSelection, selectionFocus, stored, store, templateBrowserOpen } from '../../state'
 import { Button, IconButton, Segmented } from '../../ui/controls'
 
 const PAGE = 120
+
+function TemplateEmpty({
+  fits,
+  text,
+  collection,
+  slots,
+  shape,
+  forSelection,
+  onShowAll,
+  onClear,
+}: {
+  fits: boolean
+  text: string
+  collection: string | null
+  slots: { h: number; v: number }
+  shape: number | null
+  forSelection: boolean
+  onShowAll: () => void
+  onClear: () => void
+}) {
+  return (
+    <div class="tpl-browser__empty">
+      {fits && !text ? (
+        <>
+          No template in {collection ?? 'these collections'} has exactly {signature(slots.h, slots.v)} frames
+          {shape ? ' in this album’s page size' : ''}.
+          {forSelection ? ' Turn sideways photos upright first if some are portraits.' : ''}{' '}
+          <button type="button" class="link" onClick={onShowAll}>
+            Show all templates
+          </button>
+        </>
+      ) : (
+        <>
+          No templates match.{' '}
+          <button type="button" class="link" onClick={onClear}>
+            Clear the search
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
+
+function TemplateCard({
+  t,
+  current,
+  forSelection,
+  fitsThis,
+  otherSize,
+  target,
+  showCollection,
+  onPick,
+}: {
+  t: Template
+  current: boolean
+  forSelection: boolean
+  fitsThis: boolean
+  otherSize: boolean
+  target: string
+  showCollection: boolean
+  onPick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      class={`tpl-card ${current ? 'is-current' : ''}`}
+      aria-pressed={forSelection ? undefined : current}
+      onClick={onPick}
+      title={
+        `${t.name} · ${t.collection} · ` +
+        `${sizeWords(t)}${otherSize ? ' (not this album’s page size)' : ''}` +
+        `${forSelection ? `\nPut the selected photos on ${target} with this template` : ''}`
+      }
+    >
+      <span class="tpl-card__img">
+        {t.preview ? <img src={fileUrl(t.preview)} alt="" loading="lazy" decoding="async" /> : null}
+        {current ? (
+          <span class="tpl-card__current">
+            <Check size={12} /> Current
+          </span>
+        ) : null}
+        {otherSize ? <span class="tpl-card__size">Other size</span> : null}
+      </span>
+      <span class="tpl-card__cap">
+        <span class="tpl-card__name">{templateLabel(t.name)}</span>
+        <span class={`tpl-card__slots ${fitsThis ? '' : 'is-off'}`}>{signature(t.h, t.v)}</span>
+      </span>
+      {showCollection ? <span class="tpl-card__coll">{t.collection}</span> : null}
+    </button>
+  )
+}
 
 export function TemplateBrowser() {
   const a = album.value!
@@ -184,69 +283,38 @@ export function TemplateBrowser() {
           ))}
         </ul>
       ) : !list.length ? (
-        <div class="tpl-browser__empty">
-          {fits && !text ? (
-            <>
-              No template in {collection ?? 'these collections'} has exactly {signature(slots.h, slots.v)} frames
-              {shape ? ' in this album’s page size' : ''}.
-              {forSelection ? ' Turn sideways photos upright first if some are portraits.' : ''}{' '}
-              <button type="button" class="link" onClick={() => setFits(false)}>
-                Show all templates
-              </button>
-            </>
-          ) : (
-            <>
-              No templates match.{' '}
-              <button
-                type="button"
-                class="link"
-                onClick={() => {
-                  setText('')
-                  setCollection(null)
-                }}
-              >
-                Clear the search
-              </button>
-            </>
-          )}
-        </div>
+        <TemplateEmpty
+          fits={fits}
+          text={text}
+          collection={collection}
+          slots={slots}
+          shape={shape}
+          forSelection={forSelection}
+          onShowAll={() => setFits(false)}
+          onClear={() => {
+            setText('')
+            setCollection(null)
+          }}
+        />
       ) : (
         <ul class="tpl-grid" aria-label={plural(list.length, 'template')}>
           {list.slice(0, limit).map((t) => {
             const current = !forSelection && s.template?.id === t.id
-            const fitsThis = t.h === slots.h && t.v === slots.v
-            const otherSize = !!shape && !!shapeOf(t) && shapeOf(t) !== shape
             return (
               <li key={t.id}>
-                <button
-                  type="button"
-                  class={`tpl-card ${current ? 'is-current' : ''}`}
-                  aria-pressed={forSelection ? undefined : current}
-                  onClick={() => {
+                <TemplateCard
+                  t={t}
+                  current={current}
+                  forSelection={forSelection}
+                  fitsThis={t.h === slots.h && t.v === slots.v}
+                  otherSize={!!shape && !!shapeOf(t) && shapeOf(t) !== shape}
+                  target={target}
+                  showCollection={!collection}
+                  onPick={() => {
                     if (forSelection) void placeWithTemplate(selIds, t.id, t.name)
                     else if (!current) void setTemplate(s.n, t.id)
                   }}
-                  title={
-                    `${t.name} · ${t.collection} · ` +
-                    `${sizeWords(t)}${otherSize ? ' (not this album’s page size)' : ''}` +
-                    `${forSelection ? `\nPut the selected photos on ${target} with this template` : ''}`
-                  }
-                >
-                  <span class="tpl-card__img">
-                    {t.preview ? <img src={fileUrl(t.preview)} alt="" loading="lazy" decoding="async" /> : null}
-                    {current ? (
-                      <span class="tpl-card__current">
-                        <Check size={12} /> Current
-                      </span>
-                    ) : null}
-                    {otherSize ? <span class="tpl-card__size">Other size</span> : null}
-                  </span>
-                  <span class="tpl-card__cap">
-                    <span class="tpl-card__name">{templateLabel(t.name)}</span>
-                    <span class={`tpl-card__slots ${fitsThis ? '' : 'is-off'}`}>{signature(t.h, t.v)}</span>
-                  </span>
-                  {collection ? null : <span class="tpl-card__coll">{t.collection}</span>}
-                </button>
+                />
               </li>
             )
           })}

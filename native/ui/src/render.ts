@@ -7,7 +7,7 @@ import { plural } from './format'
 import { exportSettings } from './exporting'
 import { album, assetVersion, currentSpread, openAlbumQuietly, toast } from './state'
 import { jobIssues, mayOpenRenderedSheet, type JobReport } from './job_report'
-import type { RenderPlan as ContractRenderPlan, RenderPlanEntry, RenderResult } from '../../contracts/types'
+import type { EventData, RenderPlan as ContractRenderPlan, RenderPlanEntry, RenderResult } from '../../contracts/types'
 
 export type SheetState = RenderPlanEntry['state']
 export type PlanEntry = RenderPlanEntry
@@ -147,32 +147,50 @@ onEvent('shell.albumShown', () => {
   if (a) void openAlbumQuietly(a.path).then(loadPlan)
 })
 
-onEvent('render.progress', (d) => {
-  const p = d
-  const j = job.value
-  if (!j || j.jobId !== p.jobId) return
-  const phase = p.state === 'preparing' ? 'Preparing photos' : p.state === 'building' ? 'Building in PhotoCraft' : ''
-  const settled = p.state === 'done' || p.state === 'failed' || p.state === 'skipped' || p.state === 'cancelled'
+type Progress = EventData<'render.progress'>
+
+/** What the panel says about a sheet that is being worked on (nothing for a settled one). */
+function phaseOf(state: Progress['state']): string {
+  return state === 'preparing' ? 'Preparing photos' : state === 'building' ? 'Building in PhotoCraft' : ''
+}
+
+function isSettled(state: Progress['state']): boolean {
+  return state === 'done' || state === 'failed' || state === 'skipped' || state === 'cancelled'
+}
+
+/** The job after one progress event; null when the event can't be applied (the reason is shown). */
+function advance(j: Job, p: Progress): Job | null {
+  const settled = isSettled(p.state)
   const results = [...j.results]
-  if (p.state === 'done' || p.state === 'failed' || p.state === 'skipped' || p.state === 'cancelled') {
+  if (settled) {
     if (typeof p.n !== 'number') {
       toast('error', p.error ?? 'The render returned a sheet result without its spread number.', 10000)
-      return
+      return null
     }
-    results.push({ n: p.n, state: p.state, ms: p.ms, error: p.error, warnings: p.warnings })
+    results.push({ n: p.n, state: p.state as SheetResult['state'], ms: p.ms, error: p.error, warnings: p.warnings })
   }
-  job.value = {
+  return {
     ...j,
     current: settled ? null : (p.n ?? j.current),
-    phase: phase || j.phase,
+    phase: phaseOf(p.state) || j.phase,
     index: settled ? (p.index ?? j.index) : j.index,
     results,
   }
-  if (settled && plan.value) {
-    const state: SheetState | null = p.state === 'done' || p.state === 'skipped' ? 'current' : null
-    if (state)
-      plan.value = { ...plan.value, spreads: plan.value.spreads.map((s) => (s.n === p.n ? { ...s, state } : s)) }
-  }
+}
+
+/** A sheet that was made, or found unchanged, is up to date in the plan without asking again. */
+function markCurrent(p: Progress) {
+  if (!plan.value || !(p.state === 'done' || p.state === 'skipped')) return
+  plan.value = { ...plan.value, spreads: plan.value.spreads.map((s) => (s.n === p.n ? { ...s, state: 'current' } : s)) }
+}
+
+onEvent('render.progress', (p) => {
+  const j = job.value
+  if (!j || j.jobId !== p.jobId) return
+  const next = advance(j, p)
+  if (!next) return
+  job.value = next
+  if (isSettled(p.state)) markCurrent(p)
 })
 
 onEvent('render.finished', (d) => {
