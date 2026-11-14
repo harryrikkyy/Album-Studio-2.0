@@ -22,6 +22,7 @@ export async function resolve(specifier, context, next) {
 }
 
 export async function load(url, context, next) {
+  if (url.endsWith('.css')) return { format: 'module', source: 'export {}', shortCircuit: true }
   if (/\.tsx?$/.test(url)) {
     const source = await readFile(fileURLToPath(url), 'utf8')
     const { code } = await transform(source, {

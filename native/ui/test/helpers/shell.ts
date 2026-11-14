@@ -10,6 +10,15 @@ const examples = JSON.parse(
   readFileSync(fileURLToPath(new URL('../../../contracts/examples.json', import.meta.url)), 'utf8'),
 ).methods as Record<string, [unknown, unknown]>
 
+const eventExamples = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../../../contracts/examples.json', import.meta.url)), 'utf8'),
+).events as Record<string, unknown>
+
+/** The contract's example payload for an event, with `over` merged on top: always schema-valid to start from. */
+export function eventExample(name: string, over: Record<string, unknown> = {}) {
+  return { ...(structuredClone(eventExamples[name]) as Record<string, unknown>), ...over }
+}
+
 type Handler = (params: Record<string, unknown>) => unknown
 const handlers = new Map<string, Handler>()
 export const requests: { method: string; params: Record<string, unknown> }[] = []

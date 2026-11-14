@@ -18,7 +18,7 @@ export async function seriousViolations(container: HTMLElement = document.body):
     .map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)
 }
 
-export { answer, emit, albumFixture, requests, resetShell } from './shell'
+export { answer, emit, eventExample, albumFixture, requests, resetShell } from './shell'
 
 /** Let queued promise work and timers settle: one macrotask is enough for the fake shell's replies. */
 export const settle = (ms = 0) => new Promise((r) => setTimeout(r, ms))

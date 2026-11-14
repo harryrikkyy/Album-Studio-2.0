@@ -22,8 +22,12 @@ for (const key of [
   'DocumentFragment',
   'CustomEvent',
   'FocusEvent',
-  'ResizeObserver',
   'localStorage',
+  'location',
+  'history',
+  'ErrorEvent',
+  'DragEvent',
+  'PointerEvent',
   'sessionStorage',
 ]) {
   const value = key === 'window' ? win : source[key]
@@ -54,6 +58,19 @@ g.matchMedia ??= (query: string) => ({
   dispatchEvent: () => false,
 })
 ;(win as unknown as Record<string, unknown>).matchMedia = g.matchMedia
+// happy-dom lays nothing out: give every element a screen-like size, and let a ResizeObserver report it once.
+for (const prop of ['clientWidth', 'offsetWidth'])
+  Object.defineProperty(win.HTMLElement.prototype, prop, { get: () => 1000, configurable: true })
+for (const prop of ['clientHeight', 'offsetHeight'])
+  Object.defineProperty(win.HTMLElement.prototype, prop, { get: () => 400, configurable: true })
+class SizedObserver {
+  constructor(private readonly callback: (entries: unknown[]) => void) {}
+  observe() {
+    queueMicrotask(() => this.callback([]))
+  }
+  unobserve() {}
+  disconnect() {}
+}
 class IdleObserver {
   observe() {}
   unobserve() {}
@@ -63,4 +80,4 @@ class IdleObserver {
   }
 }
 g.IntersectionObserver ??= IdleObserver
-g.ResizeObserver ??= IdleObserver
+g.ResizeObserver = SizedObserver
