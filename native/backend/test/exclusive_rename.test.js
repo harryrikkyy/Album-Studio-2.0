@@ -1,5 +1,6 @@
 'use strict'
 const test = require('node:test')
+const { NO_ENGINE } = require('./helpers/bundled_engine')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -22,7 +23,7 @@ function withEnv(t, values) {
 
 test('a substituted engine does not hide the real rename helper', async (t) => {
   const real = process.env.ALBUM_STUDIO_RENAME_CLI
-  if (!real || !fs.existsSync(real)) return t.skip('ALBUM_STUDIO_RENAME_CLI does not name a built helper')
+  if (!real || !fs.existsSync(real)) return t.skip(NO_ENGINE)
   const root = tmpdir()
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const build = path.join(root, 'home/Library/Caches/AlbumStudioBuild/target/release')

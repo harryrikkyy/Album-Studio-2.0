@@ -95,27 +95,29 @@ Two environment settings help with testing:
 | `cargo clippy --workspace --all-targets --locked --features heif -- -D warnings`, `cargo xtask layers` | Native lint and dependency boundaries |
 | `cargo xtask test-corpus` | Checksum-verified real-file engine corpus |
 
-`npm test` alone permits some missing-engine skips and is insufficient for acceptance. The
-strict gate requires a provenance-tagged CLI and the current atomic helper. Poppler is required
-and absence fails its PDF test. A successful Node gate does not imply full native workspace,
-corpus, hosted CI or installed-app checks passed. Exact evidence and open requirements are in
-[the archived quality log](quality/archive/QUALITY_IMPROVEMENT_LOG-2026-10.md), [the evidence archive](quality/ARCHIVE.md)
-and [recovery guidance](quality/RECOVERY_AND_VERIFICATION.md).
+`npm test` alone is insufficient for acceptance: on a machine with no engine it skips the tests
+that need one. The strict gate requires a provenance-tagged CLI and the current atomic helper, and
+rejects any skip. Poppler is required and absence fails its PDF test. A successful Node gate does
+not imply full native workspace, corpus, hosted CI or installed-app checks passed. Exact evidence
+and open requirements are in [the archived quality log](quality/archive/QUALITY_IMPROVEMENT_LOG-2026-10.md),
+[the evidence archive](quality/ARCHIVE.md) and [recovery guidance](quality/RECOVERY_AND_VERIFICATION.md).
 
 Backend test files run with concurrency 2. In-file job/process races still run concurrently;
 this bounds simultaneous engines and decoder allocations on the 16 GiB verification Mac.
 Run coverage and the strict gate sequentially.
 
-Coverage limits sit just below the measured figures and only rise: shared 88% of lines and
-branches, backend 94% of lines and 88% of branches (measured 2026-10-29: 88.7/88.6 and
-95.0/88.8). Check them with:
+Coverage limits only rise: shared 92% of lines and 90% of branches, backend 95% and 90%, and the
+interface 85% of lines (measured 2026-11-14: 97.1/93.9, 97.1/93.1 and 92.7 for the interface). Check
+them with:
 
 ```sh
 npm run test:coverage
-ALBUM_STUDIO_PHOTOCRAFT_CLI=/absolute/target/release/photocraft-cli \
-ALBUM_STUDIO_RENAME_CLI=/absolute/target/release/album-studio-rename-exclusive \
 npm --prefix native/backend run test:coverage
+npm --prefix native/ui run test:coverage
 ```
+
+The backend run finds the engine itself when the two variables below are unset (see the next
+section), so it needs no setup beyond a built engine in `native/dist`.
 
 For heavy tests, set `TMPDIR` to a fresh disposable directory on a volume with enough free
 space. Filesystem semantics matter: iteration 4 found HFS one-second timestamps could hide
@@ -138,19 +140,37 @@ certify camera RAW, layered customer templates, actual UI responsiveness or real
 
 ## Run one suite
 
-The backend tests drive the real PhotoCraft engine through two variables. The packaged app's
-copies work:
+The backend tests drive the real PhotoCraft engine through two variables:
+`ALBUM_STUDIO_PHOTOCRAFT_CLI` is the engine's command-line renderer; `ALBUM_STUDIO_RENAME_CLI` is the
+atomic-rename helper that publication uses. When either is unset, or names a file that isn't there, the
+backend suite takes it from the app bundles in `native/dist` ("Album Studio Latest.app" first, then the
+others, newest first). Set them yourself to test another engine:
 
     export ALBUM_STUDIO_PHOTOCRAFT_CLI="$PWD/native/dist/Album Studio Latest.app/Contents/Resources/bin/photocraft-cli"
     export ALBUM_STUDIO_RENAME_CLI="$PWD/native/dist/Album Studio Latest.app/Contents/Resources/bin/album-studio-rename-exclusive"
 
-`ALBUM_STUDIO_PHOTOCRAFT_CLI` is the engine's command-line renderer; `ALBUM_STUDIO_RENAME_CLI` is the
-atomic-rename helper that publication uses. Then run any one suite or file:
+With no engine anywhere, every test that needs one is skipped, with "PhotoCraft engine not found:
+build one into native/dist … or set ALBUM_STUDIO_PHOTOCRAFT_CLI and ALBUM_STUDIO_RENAME_CLI", rather than
+failing; the strict gate still rejects any skip. Then run any one suite or file:
 
     node --test test/*.test.js                                   # shared modules
     npm --prefix native/backend test                             # backend helper
-    npm --prefix native/ui test                                  # interface logic
-    node --test native/backend/test/publication_broker.test.js   # one file
+    npm --prefix native/ui test                                  # interface: logic and views
+    node --test --require ./native/backend/test/helpers/engine_env.js \
+      native/backend/test/publication_broker.test.js             # one backend file
+
+## Interface tests
+
+The interface's views are tested in `native/ui/test` as the app runs them: a happy-dom window, the real
+bridge and contract validators, and a fake shell (`test/helpers/shell.ts`) that answers each method from
+`native/contracts/examples.json` unless a test gives it something else. A small loader
+(`test/helpers/loader.mjs`) compiles the TypeScript and TSX with esbuild. Each view test asserts named
+controls, keyboard operation and no serious or critical axe-core violation (`seriousViolations()`; colour
+contrast is checked from the style sheets in `contrast.test.ts`, because the test window has no layout).
+
+Tests wait with `settle()` or `until()`, which also wait for the fake shell to have answered. With
+`SNAP_OUT=<folder>` set, every wait records the page, which is how a change that must not alter what is
+drawn is checked: run the suite before and after, and compare the folders.
 
 ## Accounts
 

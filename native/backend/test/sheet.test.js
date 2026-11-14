@@ -1,6 +1,7 @@
 'use strict'
 
 const test = require('node:test')
+const { NO_ENGINE } = require('./helpers/bundled_engine')
 const assert = require('node:assert/strict')
 const fs = require('fs')
 const os = require('os')
@@ -115,51 +116,47 @@ function makePhoto(dir, name, w, h, color) {
   return file
 }
 
-test(
-  'builds a real sheet: photos clipped to frames, covering them',
-  { skip: !haveEngine && 'PhotoCraft engine not built' },
-  async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'as-sheet-'))
-    const template = makeTemplate(dir)
-    const land = makePhoto(dir, 'land.jpg', 1800, 1200, 'black')
-    const port = makePhoto(dir, 'port.jpg', 1200, 1800, 'black')
-    const pc = new PhotoCraftSession({ writeRoot: dir })
-    try {
-      const outPsd = path.join(dir, 'Page_001.psd')
-      const r = await buildSheet(pc, {
-        template,
-        outPsd,
-        outJpg: path.join(dir, 'Page_001.jpg'),
-        photos: [
-          { file: land, orient: 'h', name: 'land' },
-          { file: port, orient: 'v', name: 'port' },
-        ],
-      })
-      assert.equal(r.placed, 2)
-      assert.deepEqual(r.warnings, [])
-      const info = JSON.parse(cli('info', outPsd, '--compact'))
-      const flat = []
-      const walk = (ls) => {
-        for (const l of ls || []) {
-          flat.push(l)
-          walk(l.children || l.layers)
-        }
+test('builds a real sheet: photos clipped to frames, covering them', { skip: !haveEngine && NO_ENGINE }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'as-sheet-'))
+  const template = makeTemplate(dir)
+  const land = makePhoto(dir, 'land.jpg', 1800, 1200, 'black')
+  const port = makePhoto(dir, 'port.jpg', 1200, 1800, 'black')
+  const pc = new PhotoCraftSession({ writeRoot: dir })
+  try {
+    const outPsd = path.join(dir, 'Page_001.psd')
+    const r = await buildSheet(pc, {
+      template,
+      outPsd,
+      outJpg: path.join(dir, 'Page_001.jpg'),
+      photos: [
+        { file: land, orient: 'h', name: 'land' },
+        { file: port, orient: 'v', name: 'port' },
+      ],
+    })
+    assert.equal(r.placed, 2)
+    assert.deepEqual(r.warnings, [])
+    const info = JSON.parse(cli('info', outPsd, '--compact'))
+    const flat = []
+    const walk = (ls) => {
+      for (const l of ls || []) {
+        flat.push(l)
+        walk(l.children || l.layers)
       }
-      walk(info.layers)
-      const landL = flat.find((l) => l.name === 'land')
-      const portL = flat.find((l) => l.name === 'port')
-      assert.ok(landL && portL, 'both photos are layers in the sheet')
-      assert.equal(landL.clipped, true)
-      assert.equal(portL.clipped, true)
-      // The landscape photo (3:2) covers the 400x230 frame: at least as wide and tall, centred.
-      const [x, y, w, h] = landL.bounds
-      assert.ok(x <= 100 && y <= 100 && x + w >= 500 && y + h >= 330, `bounds ${landL.bounds}`)
-      assert.ok(Math.abs(x + w / 2 - 300) <= 1 && Math.abs(y + h / 2 - 215) <= 1)
-      assert.ok(fs.statSync(path.join(dir, 'Page_001.jpg')).size > 1000, 'a JPEG of the sheet was written')
-      // Nothing left open in the engine.
-      assert.equal((await pc.call('session.list', {})).documents.length, 0)
-    } finally {
-      await pc.close()
     }
-  },
-)
+    walk(info.layers)
+    const landL = flat.find((l) => l.name === 'land')
+    const portL = flat.find((l) => l.name === 'port')
+    assert.ok(landL && portL, 'both photos are layers in the sheet')
+    assert.equal(landL.clipped, true)
+    assert.equal(portL.clipped, true)
+    // The landscape photo (3:2) covers the 400x230 frame: at least as wide and tall, centred.
+    const [x, y, w, h] = landL.bounds
+    assert.ok(x <= 100 && y <= 100 && x + w >= 500 && y + h >= 330, `bounds ${landL.bounds}`)
+    assert.ok(Math.abs(x + w / 2 - 300) <= 1 && Math.abs(y + h / 2 - 215) <= 1)
+    assert.ok(fs.statSync(path.join(dir, 'Page_001.jpg')).size > 1000, 'a JPEG of the sheet was written')
+    // Nothing left open in the engine.
+    assert.equal((await pc.call('session.list', {})).documents.length, 0)
+  } finally {
+    await pc.close()
+  }
+})

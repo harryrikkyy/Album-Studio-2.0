@@ -1,6 +1,7 @@
 'use strict'
 
 const test = require('node:test')
+const { NO_ENGINE } = require('./helpers/bundled_engine')
 const assert = require('node:assert/strict')
 const fs = require('fs')
 const os = require('os')
@@ -102,7 +103,7 @@ function makeTemplate(dir) {
 
 test(
   'a sheet carries the spread editor’s layer overrides, text and shapes',
-  { skip: !haveEngine && 'PhotoCraft engine not built' },
+  { skip: !haveEngine && NO_ENGINE },
   async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'as-parity-'))
     const template = makeTemplate(dir)

@@ -295,30 +295,33 @@ test('a build pin changed during compilation is not certified even if its source
   }
 })
 
-test('the strict gate runs all three suites, with coverage limits on the shared and backend suites', async () => {
+test('the strict gate runs all three suites, with coverage limits on each', async () => {
   const { NODE_GATE_SCRIPT } = await scripts()
   const root = require('../package.json').scripts
   const backend = require('../native/backend/package.json').scripts
+  const ui = require('../native/ui/package.json').scripts
   assert.deepEqual(root[NODE_GATE_SCRIPT].split(' && '), [
     'npm run check:architecture',
     'npm run test:coverage',
     'npm --prefix native/backend run test:coverage',
-    'npm --prefix native/ui test',
+    'npm --prefix native/ui run test:coverage',
   ])
-  // The limits only rise from these floors: 88/88 for the shared suite, 94/88 for the backend.
+  // The limits only rise from these floors: 92/90 for the shared suite, 95/90 for the backend, 85 lines for the UI.
   for (const [script, lines, branches] of [
-    [root['test:coverage'], 88, 88],
-    [backend['test:coverage'], 94, 88],
+    [root['test:coverage'], 92, 90],
+    [backend['test:coverage'], 95, 90],
+    [ui['test:coverage'], 85, 0],
   ]) {
     assert.match(script, /--experimental-test-coverage/)
     assert.ok(
       Number(script.match(/--test-coverage-lines=(\d+)/)?.[1]) >= lines,
       `${script}: lines at ${lines}% or more`,
     )
-    assert.ok(
-      Number(script.match(/--test-coverage-branches=(\d+)/)?.[1]) >= branches,
-      `${script}: branches at ${branches}% or more`,
-    )
+    if (branches)
+      assert.ok(
+        Number(script.match(/--test-coverage-branches=(\d+)/)?.[1]) >= branches,
+        `${script}: branches at ${branches}% or more`,
+      )
   }
 })
 
