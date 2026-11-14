@@ -7,22 +7,67 @@ const { contentVerified } = require('./inputs')
 const { readProjectSnapshot } = require('./project_transaction')
 const { assertFilesSettled } = require('./file_publication')
 /** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
+/**
+ * A spread's sheet, as the render record keeps it or as the project adopted it from numbered files.
+ * @typedef {{
+ *   path: string,
+ *   outputFolder?: string,
+ *   hash?: string | null,
+ *   sheet?: unknown,
+ *   sheetDigest?: string | null,
+ *   unverified?: boolean,
+ *   adopted?: boolean,
+ *   legacyPosition?: number,
+ *   [field: string]: unknown,
+ * }} SheetRecord
+ */
+/** @typedef {{ version?: number, albumFile?: string, spreads?: Record<string, SheetRecord> }} RenderCache */
+/** @typedef {{ outputToken?: string | null, sheetOwnership?: Record<string, SheetRecord> }} SheetWorkspace */
+/**
+ * @typedef {SheetWorkspace & {
+ *   workspace?: SheetWorkspace,
+ *   albumPages?: Record<string, { id?: string | null } | null | undefined>,
+ * }} SheetProject
+ */
+/**
+ * @param {SheetRecord | null | undefined} record
+ * @returns {record is SheetRecord}
+ */
 const verifiedSheetRecord = (record) =>
-  !!(contentVerified(record) && !record.unverified && /^[a-f0-9]{64}$/.test(record.sheetDigest || ''))
+  !!(
+    contentVerified(record) &&
+    !(/** @type {SheetRecord} */ (record).unverified) &&
+    /^[a-f0-9]{64}$/.test(/** @type {SheetRecord} */ (record).sheetDigest || '')
+  )
 
+/** @param {SheetProject} data */
 const workspace = (data) => data.workspace || data
+/**
+ * @param {SheetWorkspace} ws
+ * @param {string} albumFolder
+ */
 const outputFolder = (ws, albumFolder) => ws.outputToken || path.join(albumFolder, 'exports')
+/** @param {string} output */
 const renderCachePath = (output) => path.join(output, '.album-studio', 'render-cache.json')
+/**
+ * @param {string} output
+ * @param {unknown} id
+ */
 const canonicalSheetPath = (output, id) => {
   if (typeof id !== 'string' || !/^spread_[a-zA-Z0-9_-]+$/.test(id))
     throw new Error('This spread has an invalid identity. Recover the album before rendering.')
   return path.join(output, '.album-studio', 'sheets', `${id}.psd`)
 }
+/** @param {string} file */
 const isFile = async (file) =>
   fs.promises.stat(file).then(
     (s) => s.isFile(),
     () => false,
   )
+/**
+ * @param {string} folder
+ * @param {unknown} file
+ */
 const inside = (folder, file) => {
   if (typeof file !== 'string') return false
   const rel = path.relative(folder, file)
@@ -42,10 +87,10 @@ async function readRenderCacheSnapshot(output, { albumFile } = {}) {
     if (data.version === 2 && (!data.spreads || typeof data.spreads !== 'object' || Array.isArray(data.spreads)))
       throw new Error('The render record has invalid spread entries.')
   } catch (error) {
-    if (error.code === 'ENOENT') return { data: {}, revision: null }
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return { data: {}, revision: null }
     throw new Error(
       `The rendered-sheet record ${renderCachePath(output)} could not be verified: ` +
-        `${error.message} Its existing bytes were preserved.`,
+        `${/** @type {Error} */ (error).message} Its existing bytes were preserved.`,
     )
   }
   if (albumFile && data.albumFile !== undefined) {
@@ -64,14 +109,23 @@ async function readRenderCacheSnapshot(output, { albumFile } = {}) {
   return { data, revision }
 }
 
+/**
+ * @param {string} output
+ * @param {{ albumFile?: string }} [options]
+ */
 async function readRenderCache(output, options) {
   return (await readRenderCacheSnapshot(output, options)).data
 }
 
-/** Freeze old numbered-file ownership before the first structural edit; never move open files. */
+/**
+ * Freeze old numbered-file ownership before the first structural edit; never move open files.
+ * @param {SheetProject} data
+ * @param {string} albumFolder
+ */
 async function adoptLegacySheets(data, albumFolder) {
   const ws = workspace(data)
   if (ws.sheetOwnership !== undefined) return ws.sheetOwnership
+  /** @type {Record<string, SheetRecord>} */
   const ownership = {}
   const output = outputFolder(ws, albumFolder)
   const cache = await readRenderCache(output)
@@ -96,7 +150,14 @@ async function adoptLegacySheets(data, albumFolder) {
   return ownership
 }
 
-/** The record is owned by this spread in the CURRENT output folder; unrelated files stay unowned. */
+/**
+ * The record is owned by this spread in the CURRENT output folder; unrelated files stay unowned.
+ * @param {SheetWorkspace} ws
+ * @param {string} albumFolder
+ * @param {string | null | undefined} id
+ * @param {RenderCache | null} [cache]
+ * @returns {Promise<SheetRecord | null>}
+ */
 async function ownedSheetRecord(ws, albumFolder, id, cache) {
   if (!id) return null
   const output = outputFolder(ws, albumFolder)
@@ -111,11 +172,18 @@ async function ownedSheetRecord(ws, albumFolder, id, cache) {
   return record
 }
 
+/**
+ * @param {SheetWorkspace} ws
+ * @param {string} albumFolder
+ * @param {string | null | undefined} id
+ * @param {number} n
+ * @param {string} albumFile
+ */
 async function resolveSpreadSheet(ws, albumFolder, id, n, albumFile) {
   try {
     await readRenderCache(outputFolder(ws, albumFolder), { albumFile })
   } catch (error) {
-    if (error.code === 'OUTPUT_OWNED_BY_OTHER') return null
+    if (/** @type {RecoverableError} */ (error).code === 'OUTPUT_OWNED_BY_OTHER') return null
     throw error
   }
   const record = await ownedSheetRecord(ws, albumFolder, id)

@@ -28,9 +28,84 @@ const {
   ensureSpreadIds,
 } = require('./identity')
 
+/**
+ * @typedef {import('../../contracts/types').PersistedProject} PersistedProject
+ * @typedef {import('../../contracts/types').SavedWorkspace} SavedWorkspace
+ * @typedef {import('../../contracts/types').SavedPage} SavedPage
+ * @typedef {import('../../contracts/types').SavedTemplate} SavedTemplate
+ * @typedef {import('../../contracts/types').Photo} Photo
+ * @typedef {import('../../contracts/types').Template} Template
+ * A photo as identity assigned it, before the album adds its use.
+ * @typedef {Omit<Photo, 'orient' | 'rotation' | 'usedOn'>} PhotoAsset
+ */
+/**
+ * @template T
+ * @typedef {{
+ *   byId: Map<string, T>,
+ *   byLegacy: Map<string, T[]>,
+ *   aliases: Map<string, [string, IdentityAsset][]>,
+ * }} ReferenceIndex
+ */
+/**
+ * A spread once migrateProject and ensureSpreadIds have run: it has its id, and its template's counts are numbers.
+ * @typedef {SavedTemplate & { h?: number | null, v?: number | null }} PageTemplate
+ * @typedef {SavedPage & { id: string, template?: PageTemplate | null }} Page
+ */
+/**
+ * The identity registry a project keeps in its workspace (identity.js reads and fills it).
+ * @typedef {{ kind: string, path: string, canonicalPath?: string, aliases?: string[] }} IdentityRoot
+ * @typedef {{
+ *   kind: string,
+ *   rootId: string,
+ *   relativePath: string,
+ *   legacyId: string,
+ *   legacyAliases?: string[],
+ * }} IdentityAsset
+ * @typedef {{
+ *   version: number,
+ *   roots: Record<string, IdentityRoot>,
+ *   assets: Record<string, IdentityAsset>,
+ * }} IdentityRegistry
+ */
+/**
+ * A saved reference or edit that could not be attributed to exactly one photo or template.
+ * @typedef {{
+ *   kind: string,
+ *   id: string,
+ *   reason: string,
+ *   candidates: unknown,
+ *   field?: string,
+ *   n?: number,
+ * }} IdentityConflict
+ */
+/**
+ * What a saved reference resolved to: the asset, the id of one known but absent, or a conflict.
+ * @template T
+ * @typedef {{ asset?: T | null, id?: string, conflict?: IdentityConflict }} Resolution
+ */
+/**
+ * What openAlbum has gathered by the time it builds the spreads.
+ * @typedef {object} AlbumContext
+ * @property {string} file
+ * @property {string} folder
+ * @property {SavedWorkspace} ws
+ * @property {IdentityRegistry} registry
+ * @property {Set<number>} legacyPositions
+ * @property {PhotoAsset[]} assets
+ * @property {Record<string, Photo>} photos
+ * @property {Template[]} catalogue
+ * @property {IdentityConflict[]} identityConflicts
+ * @property {ReferenceIndex<PhotoAsset>} photoIndex
+ * @property {ReferenceIndex<Template>} templateIndex
+ * @property {Set<string>} blocked the old photo names whose references must stay unresolved
+ */
+
 const IMAGE_EXT = /\.(jpe?g|png|tiff?|webp|heic|heif)$/i
 const RAW_PREF = /\.(tiff?|cr2|cr3|raw|nef|arw|dng|rw2|orf|raf|psd|psb)$/i
 
+/**
+ * @param {string} p
+ */
 async function exists(p) {
   try {
     await fs.promises.access(p)
@@ -40,6 +115,9 @@ async function exists(p) {
   }
 }
 
+/**
+ * @param {string} dir
+ */
 async function readdirSafe(dir) {
   try {
     return await fs.promises.readdir(dir, { withFileTypes: true })
@@ -48,14 +126,17 @@ async function readdirSafe(dir) {
   }
 }
 
-/** Resolve a project path (folder or legacy .json) to its JSON file and folder. */
+/**
+ * Resolve a project path (folder or legacy .json) to its JSON file and folder.
+ * @param {string} p
+ */
 async function locateProject(p) {
   const st = await fs.promises.stat(p).catch(() => null)
   if (!st) {
     try {
       return await canonicalProject(p)
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error
     }
     throw new Error(`No project at ${p}. The drive may be disconnected, or the project moved.`)
   }
@@ -65,7 +146,7 @@ async function locateProject(p) {
       try {
         return await canonicalProject(file)
       } catch (error) {
-        if (error.code !== 'ENOENT') throw error
+        if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error
       }
       throw new Error(`${path.basename(p)} isn't an Album Studio project (no project.json).`)
     }
@@ -78,12 +159,17 @@ async function locateProject(p) {
  * Photos of one source folder: thumbnails (from _Thumbnails when present), originals, and each
  * thumbnail's current pixel size. Directory stamps cannot prove member contents unchanged:
  * an in-place thumbnail edit must be observed on the next album read.
+ * @param {string} master
  */
 async function scanPhotoFolder(master) {
   const thumbDir = path.join(master, '_Thumbnails')
   return scanPhotoFolderUncached(master, thumbDir)
 }
 
+/**
+ * @param {string} master
+ * @param {string} thumbDir
+ */
 async function scanPhotoFolderUncached(master, thumbDir) {
   const display = path.basename(master)
   const hasThumbs = await exists(thumbDir)
@@ -119,6 +205,10 @@ async function scanPhotoFolderUncached(master, thumbDir) {
   return { path: master, name: display, exists: await exists(master), hasThumbs, photos }
 }
 
+/**
+ * @param {SavedTemplate} tpl
+ * @param {Template | null} resolved
+ */
 async function templatePreview(tpl, resolved) {
   const fromSaved = fileFromUrl(tpl.url)
   if (fromSaved && (await exists(fromSaved))) return fromSaved
@@ -128,6 +218,10 @@ async function templatePreview(tpl, resolved) {
   return (await exists(guess)) ? guess : null
 }
 
+/**
+ * @param {string} folder
+ * @param {number} n
+ */
 async function proofFor(folder, n) {
   const num = String(n).padStart(3, '0')
   for (const name of [`live_page_${num}.jpg`, `page_${num}.jpg`]) {
@@ -137,26 +231,41 @@ async function proofFor(folder, n) {
   return null
 }
 
+/**
+ * @param {string} file
+ * @param {{ data?: PersistedProject }} options
+ */
 async function readAlbumData(file, options) {
   try {
     return options.data || (await readProjectSnapshot(file)).data
   } catch (e) {
-    throw new Error(`${path.basename(file)} couldn't be read: ${e.message}`)
+    throw new Error(`${path.basename(file)} couldn't be read: ${/** @type {Error} */ (e).message}`)
   }
 }
 
-/** Where the pages saved without an id sit, which must be noted before those pages are given ids. */
+/**
+ * Where the pages saved without an id sit, which must be noted before those pages are given ids.
+ * @param {PersistedProject} data
+ */
 function legacyPagePositions(data) {
   return new Set(
     Object.entries(data.albumPages || {})
-      .filter(([, page]) => !page.id)
+      .filter(([, page]) => !(/** @type {SavedPage} */ (page).id))
       .map(([n]) => Number(n)),
   )
 }
 
-/** Moves one edit saved under an old photo name to the photo that name now means, if that's safe. */
+/**
+ * Moves one edit saved under an old photo name to the photo that name now means, if that's safe.
+ * @param {SavedWorkspace} ws
+ * @param {'imageRotations' | 'imagePlacements' | 'imageAdjustments'} key
+ * @param {string} id
+ * @param {IdentityRegistry} registry
+ * @param {IdentityConflict[]} conflicts
+ * @param {Set<string>} blocked
+ */
 function moveAliasEdit(ws, key, id, registry, conflicts, blocked) {
-  const edits = ws[key]
+  const edits = /** @type {Record<string, unknown>} */ (ws[key])
   const matches = Object.entries(registry.assets).filter(
     ([, a]) => a.kind === 'photo' && (a.legacyId === id || (a.legacyAliases || []).includes(id)),
   )
@@ -185,16 +294,25 @@ function moveAliasEdit(ws, key, id, registry, conflicts, blocked) {
  * Old per-photo adjustments cannot be assigned by an ambiguous display-name alias. Include absent
  * registry records in the check so removing a folder cannot transfer its edits. Returns the old
  * names whose references must stay unresolved.
+ * @param {SavedWorkspace} ws
+ * @param {IdentityRegistry} registry
+ * @param {IdentityConflict[]} conflicts
  */
 function moveAliasEdits(ws, registry, conflicts) {
+  /** @type {Set<string>} */
   const blocked = new Set()
-  for (const key of ['imageRotations', 'imagePlacements', 'imageAdjustments'])
+  for (const key of /** @type {const} */ (['imageRotations', 'imagePlacements', 'imageAdjustments']))
     for (const id of Object.keys(ws[key] || {}))
       if (!registry.assets[id]) moveAliasEdit(ws, key, id, registry, conflicts, blocked)
   return blocked
 }
 
-/** Resolves a page's photo references, noting each photo's spreads and orientation. */
+/**
+ * Resolves a page's photo references, noting each photo's spreads and orientation.
+ * @param {SavedPage} page
+ * @param {number} n
+ * @param {AlbumContext} album
+ */
 function placePhotos(page, n, album) {
   for (const p of page.photos || []) {
     const { asset, conflict, id } = album.blocked.has(p.id)
@@ -211,16 +329,26 @@ function placePhotos(page, n, album) {
   }
 }
 
+/**
+ * @param {Page} page
+ * @param {number} n
+ * @param {AlbumContext} album
+ */
 function pageTemplate(page, n, album) {
   const tpl = page.template
+  /** @type {Resolution<Template>} */
   const resolution = tpl ? resolveReference(tpl, album.catalogue, 'template', album.registry, album.templateIndex) : {}
   if (resolution.conflict) album.identityConflicts.push({ ...resolution.conflict, n })
   const resolved = resolution.asset || null
-  if (resolved) tpl.id = resolved.id
-  else if (resolution.id) tpl.id = resolution.id
+  if (resolved) /** @type {PageTemplate} */ (tpl).id = resolved.id
+  else if (resolution.id) /** @type {PageTemplate} */ (tpl).id = resolution.id
   return { tpl, resolved }
 }
 
+/**
+ * @param {PageTemplate | null | undefined} tpl
+ * @param {Template | null} resolved
+ */
 async function templateModel(tpl, resolved) {
   if (!tpl) return null
   return {
@@ -233,6 +361,11 @@ async function templateModel(tpl, resolved) {
   }
 }
 
+/**
+ * @param {Page} page
+ * @param {number} n
+ * @param {AlbumContext} album
+ */
 async function spreadModel(page, n, album) {
   const { ws, folder, file, legacyPositions, photos } = album
   placePhotos(page, n, album)
@@ -253,6 +386,8 @@ async function spreadModel(page, n, album) {
 /**
  * The user's turn (0, 90, 180, 270, clockwise), and the orientation of a photo no spread
  * recorded: from the thumbnail's size and that turn.
+ * @param {Photo} ph
+ * @param {SavedWorkspace} ws
  */
 function finishPhoto(ph, ws) {
   ph.rotation = (((Number((ws.imageRotations || {})[ph.id]) || 0) % 360) + 360) % 360
@@ -266,12 +401,14 @@ function finishPhoto(ph, ws) {
 
 /**
  * @param {{path: string}} params  a project folder (or a legacy .json file)
+ * @param {{ data?: PersistedProject }} [options]  the project as already read, in place of reading it
  */
 async function openAlbum({ path: projectPath }, options = {}) {
   if (!projectPath) throw new Error('missing `path`')
   const { file, folder } = await locateProject(projectPath)
   const data = await readAlbumData(file, options)
   migrateProject(data)
+  /** @type {SavedWorkspace} */
   const ws = data.workspace || data
   const registry = registryOf(data)
   const legacyPositions = legacyPagePositions(data)
@@ -293,7 +430,7 @@ async function openAlbum({ path: projectPath }, options = {}) {
   for (const p of assets) photos[p.id] = { ...p, orient: null, usedOn: [] }
 
   // Templates referenced by spreads → their PSD and preview.
-  /** @type {Array<{ kind: string, id: string, reason: string, candidates: unknown, field?: string, n?: number }>} */
+  /** @type {IdentityConflict[]} */
   const identityConflicts = [...sources.conflicts]
   // The album model needs identities and paths, not every template's canvas size. Still
   // inventory the folders on each read; fitting/autofill request verified dimensions separately.
@@ -319,7 +456,7 @@ async function openAlbum({ path: projectPath }, options = {}) {
   const spreads = []
   for (let n = 1; n <= spreadCount; n++) {
     const page = pages[n] || pages[String(n)] || { photos: [], template: null }
-    spreads.push(await spreadModel(page, n, album))
+    spreads.push(await spreadModel(/** @type {Page} */ (page), n, album))
   }
   for (const ph of Object.values(photos)) finishPhoto(ph, ws)
 
@@ -334,7 +471,7 @@ async function openAlbum({ path: projectPath }, options = {}) {
     templateCollections: (ws.templateTokens || []).map((d) => ({ path: d, name: path.basename(d) })),
     spreads,
     photos,
-    pool: assets.map((p) => p.id),
+    pool: assets.map((/** @type {{ id: string }} */ p) => p.id),
     identityConflicts,
     stats: {
       spreads: spreadCount,

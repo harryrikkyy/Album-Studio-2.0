@@ -8,7 +8,18 @@ const crypto = require('crypto')
 const zlib = require('zlib')
 const { cacheRoot, MAX_BUFFERED_BYTES } = require('./cache')
 const { createPrivateStage, finishPrivateStage } = require('./private_stage')
-/** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
+/**
+ * @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError
+ * @typedef {RecoverableError & { closeError?: unknown }} StageFailure
+ * @typedef {Awaited<ReturnType<typeof createPrivateStage>>} PrivateStage
+ * @typedef {(detail: string) => Error} ErrorOf  a parser's own error, from the detail of what went wrong
+ * @typedef {(at: number, size: number, end?: number) => void} Need  throws unless `size` bytes at `at` lie before `end`
+ * @typedef {(where: number, bytes: number, end?: number) => number} LengthAt  a 4- or 8-byte section length
+ * @typedef {{ width: number, height: number, channels: number, depth: number }} Planes
+ * @typedef {ReturnType<typeof compositeMetadata>} CompositeSource
+ * @typedef {ReturnType<typeof decodeCmykComposite>} CmykComposite
+ * @typedef {'RGB ' | 'GRAY' | 'CMYK' | 'Lab '} IccSpace  the colour spaces checkProfileHeader lets through
+ */
 
 const MAX_PROFILE = 16 * 1024 * 1024
 const verifiedProfiles = new Map()
@@ -32,6 +43,9 @@ const LONG_LAYER_KEYS = new Set([
   'PxSD',
 ])
 
+/**
+ * @param {string} detail
+ */
 function compositeError(detail) {
   return new Error(
     `The sheet composite cannot be delivered safely (${detail}). ` +
@@ -42,9 +56,15 @@ function compositeError(detail) {
 /** Explicit source-file policy, separate from decoded plane limits. Hold a no-follow
  * descriptor, allocate only its verified bounded size, and refuse growth/replacement.
  * This does not promise support for arbitrary multi-gigabyte layered PSB documents.
+ * @param {string} file
  */
 async function readPsdBuffer(file) {
-  const same = (a, b) => ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'].every((key) => a[key] === b[key])
+  /**
+   * @param {fs.BigIntStats} a
+   * @param {fs.BigIntStats} b
+   */
+  const same = (a, b) =>
+    /** @type {const} */ (['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs']).every((key) => a[key] === b[key])
   const changed = () =>
     Object.assign(
       compositeError('the source changed during reading; retry from a stable original'),
@@ -80,7 +100,12 @@ async function readPsdBuffer(file) {
   }
 }
 
-/** The bounds check every parser shares, reporting through that parser's own error. */
+/**
+ * The bounds check every parser shares, reporting through that parser's own error.
+ * @param {Buffer} buf
+ * @param {ErrorOf} error
+ * @returns {Need}
+ */
 function boundsCheck(buf, error) {
   return (at, size, end = buf.length) => {
     if (!Number.isSafeInteger(at) || !Number.isSafeInteger(size) || at < 0 || size < 0 || at > end - size)
@@ -88,6 +113,9 @@ function boundsCheck(buf, error) {
   }
 }
 
+/**
+ * @param {Buffer} buf
+ */
 function psdHeader(buf) {
   if (buf.toString('ascii', 0, 4) !== '8BPS') throw compositeError('not a PSD/PSB document')
   const version = buf.readUInt16BE(4),
@@ -108,6 +136,11 @@ function psdHeader(buf) {
   return { version, channels, height, width, depth, mode }
 }
 
+/**
+ * @param {Buffer} buf
+ * @param {number} start
+ * @param {Need} need
+ */
 function scanResources(buf, start, need) {
   need(start, 4)
   const resourceLength = buf.readUInt32BE(start)
@@ -136,6 +169,11 @@ function scanResources(buf, start, need) {
   return { resourceEnd, realMerged }
 }
 
+/**
+ * @param {Buffer} buf
+ * @param {Need} need
+ * @returns {LengthAt}
+ */
 function layerLengthReader(buf, need) {
   return (where, bytes, end = buf.length) => {
     need(where, bytes, end)
@@ -145,6 +183,12 @@ function layerLengthReader(buf, need) {
   }
 }
 
+/**
+ * @param {Buffer} buf
+ * @param {number} where
+ * @param {number} size
+ * @param {boolean | null} alpha
+ */
 function mergeDeclaration(buf, where, size, alpha) {
   if (size < 2) throw compositeError('truncated layer count')
   const value = buf.readInt16BE(where) < 0
@@ -152,6 +196,15 @@ function mergeDeclaration(buf, where, size, alpha) {
   return value
 }
 
+/**
+ * @param {Buffer} buf
+ * @param {number} start
+ * @param {number} layerEnd
+ * @param {{ version: number, depth: number }} param3
+ * @param {boolean | null} declared
+ * @param {LengthAt} lengthAt
+ * @param {Need} need
+ */
 function scanGlobalBlocks(buf, start, layerEnd, { version, depth }, declared, lengthAt, need) {
   let at = start,
     alpha = declared
@@ -176,6 +229,14 @@ function scanGlobalBlocks(buf, start, layerEnd, { version, depth }, declared, le
   return alpha
 }
 
+/**
+ * @param {Buffer} buf
+ * @param {number} layerAt
+ * @param {number} layerEnd
+ * @param {{ version: number, depth: number }} head
+ * @param {LengthAt} lengthAt
+ * @param {Need} need
+ */
 function scanLayerSection(buf, layerAt, layerEnd, head, lengthAt, need) {
   const lengthBytes = head.version === 2 ? 8 : 4
   const infoLength = lengthAt(layerAt, lengthBytes, layerEnd),
@@ -189,6 +250,13 @@ function scanLayerSection(buf, layerAt, layerEnd, head, lengthAt, need) {
   return scanGlobalBlocks(buf, at + maskLength, layerEnd, head, alpha, lengthAt, need)
 }
 
+/**
+ * @param {Buffer} buf
+ * @param {Planes} param1
+ * @param {boolean | null} alpha
+ * @param {number} layerEnd
+ * @param {Need} need
+ */
 function checkRgbChannels(buf, { width, height, channels, depth }, alpha, layerEnd, need) {
   if (channels < 3 || channels > 4) throw compositeError('unsupported RGB extra channels')
   if (alpha === true && channels !== 4) throw compositeError('merged transparency channel is missing')
@@ -200,6 +268,7 @@ function checkRgbChannels(buf, { width, height, channels, depth }, alpha, layerE
  * Adobe's signed layer count identifies transparency; a saved selection is an auxiliary
  * channel even though ag-psd exposes it in the fourth RGBA component. High-depth files may
  * carry the same declaration in global Layr/Lr16/Lr32 blocks rather than the primary info.
+ * @param {Buffer} buf
  */
 function compositeMetadata(buf) {
   const need = boundsCheck(buf, compositeError)
@@ -220,11 +289,26 @@ function compositeMetadata(buf) {
   return { width, height, channels, depth, mode, alpha, realMerged, compositeAt: layerEnd }
 }
 
+/**
+ * @param {Buffer} buf
+ * @param {number} tableAt
+ * @param {number} row
+ * @param {number} countBytes
+ */
 function rleRowLength(buf, tableAt, row, countBytes) {
   return countBytes === 4 ? buf.readUInt32BE(tableAt + row * countBytes) : buf.readUInt16BE(tableAt + row * countBytes)
 }
 
-/** One PackBits row into `planar` at `destination`. Returns where the row's bytes ended. */
+/**
+ * One PackBits row into `planar` at `destination`. Returns where the row's bytes ended.
+ * @param {Buffer} buf
+ * @param {number} start
+ * @param {number} end
+ * @param {Buffer} planar
+ * @param {number} destination
+ * @param {number} rowBytes
+ * @param {ErrorOf} error
+ */
 function decodeRleRow(buf, start, end, planar, destination, rowBytes, error) {
   let at = start,
     decoded = 0
@@ -247,6 +331,13 @@ function decodeRleRow(buf, start, end, planar, destination, rowBytes, error) {
   return at
 }
 
+/**
+ * @param {Buffer} buf
+ * @param {number} tableAt
+ * @param {{ rows: number, rowBytes: number, expected: number }} param2
+ * @param {Need} need
+ * @param {ErrorOf} error
+ */
 function decodeRlePlanes(buf, tableAt, { rows, rowBytes, expected }, need, error) {
   const countBytes = buf.readUInt16BE(4) === 2 ? 4 : 2,
     tableSize = rows * countBytes
@@ -263,6 +354,12 @@ function decodeRlePlanes(buf, tableAt, { rows, rowBytes, expected }, need, error
   return planar
 }
 
+/**
+ * @param {Buffer} buf
+ * @param {number} at
+ * @param {number} expected
+ * @param {ErrorOf} error
+ */
 function inflatePlanes(buf, at, expected, error) {
   let planar
   try {
@@ -274,7 +371,11 @@ function inflatePlanes(buf, at, expected, error) {
   return planar
 }
 
-/** ZIP-with-prediction: each row stores the difference from the sample to its left. */
+/**
+ * ZIP-with-prediction: each row stores the difference from the sample to its left.
+ * @param {Buffer} planar
+ * @param {{ width: number, depth: number, rows: number, rowBytes: number }} param1
+ */
 function undoDelta(planar, { width, depth, rows, rowBytes }) {
   const sample = depth / 8
   for (let row = 0; row < rows; row++) {
@@ -287,7 +388,13 @@ function undoDelta(planar, { width, depth, rows, rowBytes }) {
   }
 }
 
-/** Strict PackBits/ZIP planes shared by RGB and CMYK; no preview or colour conversion. */
+/**
+ * Strict PackBits/ZIP planes shared by RGB and CMYK; no preview or colour conversion.
+ * @param {Buffer} buf
+ * @param {Planes} param1
+ * @param {number} compressionAt
+ * @param {ErrorOf} [error]
+ */
 function compositePlanes(buf, { width, height, channels, depth }, compressionAt, error = compositeError) {
   const need = boundsCheck(buf, error)
   const sample = depth / 8,
@@ -310,7 +417,10 @@ function compositePlanes(buf, { width, height, channels, depth }, compressionAt,
   return planar
 }
 
-/** RGB compatibility samples, including white-matted merged alpha at original precision. */
+/**
+ * RGB compatibility samples, including white-matted merged alpha at original precision.
+ * @param {Buffer} buf
+ */
 function decodeRgbComposite(buf, source = compositeMetadata(buf)) {
   if (source.mode !== 3 || ![8, 16].includes(source.depth)) throw compositeError('unsupported RGB source depth')
   if (source.realMerged === false) throw compositeError('the document declares no real merged composite')
@@ -321,7 +431,14 @@ function decodeRgbComposite(buf, source = compositeMetadata(buf)) {
   const planar = compositePlanes(buf, source, source.compositeAt),
     alpha = source.alpha === true
   const data = Buffer.allocUnsafe(pixels * 4 * sample)
+  /**
+   * @param {number} position
+   */
   const read = (position) => (depth === 8 ? planar[position] : planar.readUInt16BE(position))
+  /**
+   * @param {number} position
+   * @param {number} value
+   */
   const write = (position, value) => {
     if (depth === 8) data[position] = value
     else data.writeUInt16LE(value, position)
@@ -342,12 +459,18 @@ function decodeRgbComposite(buf, source = compositeMetadata(buf)) {
   return { data, width, height, depth, channels: 4, alpha }
 }
 
+/**
+ * @param {string} detail
+ */
 function profileError(detail) {
   return new Error(
     `The sheet colour profile is invalid or unsupported (${detail}). Assign a valid source profile before exporting.`,
   )
 }
 
+/**
+ * @param {Buffer} data
+ */
 function validateCurve(data) {
   const type = data.toString('ascii', 0, 4)
   if (data.length < 12) throw profileError('truncated tone curve')
@@ -364,6 +487,9 @@ function validateCurve(data) {
   } else throw profileError('unknown tone curve type')
 }
 
+/**
+ * @param {Buffer} profile
+ */
 function invalidProfileHeader(profile) {
   return (
     !Buffer.isBuffer(profile) ||
@@ -374,6 +500,9 @@ function invalidProfileHeader(profile) {
   )
 }
 
+/**
+ * @param {Buffer} profile
+ */
 function checkProfileHeader(profile) {
   const version = profile[8],
     profileClass = profile.toString('ascii', 12, 16),
@@ -391,6 +520,14 @@ function checkProfileHeader(profile) {
     throw profileError('invalid colour space, PCS or intent')
 }
 
+/**
+ * @param {Buffer} profile
+ * @param {string} signature
+ * @param {number} offset
+ * @param {number} size
+ * @param {number} count
+ * @param {Set<string>} seen
+ */
 function invalidTagEntry(profile, signature, offset, size, count, seen) {
   return (
     seen.has(signature) ||
@@ -402,6 +539,12 @@ function invalidTagEntry(profile, signature, offset, size, count, seen) {
   )
 }
 
+/**
+ * @param {Buffer} profile
+ * @param {number} i
+ * @param {number} count
+ * @param {Set<string>} seen
+ */
 function checkProfileTag(profile, i, count, seen) {
   const signature = profile.toString('ascii', 132 + i * 12, 136 + i * 12)
   const offset = profile.readUInt32BE(136 + i * 12)
@@ -415,6 +558,9 @@ function checkProfileTag(profile, i, count, seen) {
     throw profileError('invalid matrix or white point tag')
 }
 
+/**
+ * @param {Buffer} profile
+ */
 function validateProfile(profile) {
   if (invalidProfileHeader(profile)) {
     throw new Error('The sheet has an invalid colour profile. Assign a valid profile in the editor before exporting.')
@@ -423,6 +569,7 @@ function validateProfile(profile) {
   const count = profile.readUInt32BE(128)
   if (!count || count > 4096 || 132 + count * 12 > profile.length)
     throw new Error('The sheet colour profile has an invalid tag table.')
+  /** @type {Set<string>} */
   const seen = new Set()
   for (let i = 0; i < count; i++) checkProfileTag(profile, i, count, seen)
   return profile
@@ -431,13 +578,14 @@ function validateProfile(profile) {
 /** Probe the real LittleCMS parser/transform rather than guessing which vendor LUTs are valid.
  * Sharp catches ICC transform exceptions and warns; failOn:warning makes that fallback fatal.
  * One pixel plus at most 16 MiB of profile data, cached by contents with bounded entries.
+ * @param {Buffer} profile
  */
 async function assertProfileUsable(profile) {
   validateProfile(profile)
   const key = crypto.createHash('sha256').update(profile).digest('hex')
   if (verifiedProfiles.has(key)) return verifiedProfiles.get(key)
   const probe = (async () => {
-    const space = profile.toString('ascii', 16, 20),
+    const space = /** @type {IccSpace} */ (profile.toString('ascii', 16, 20)),
       channels = { 'RGB ': 3, GRAY: 1, CMYK: 4, 'Lab ': 3 }[space]
     const tags = 11,
       bitsAt = 8 + 2 + tags * 12 + 4,
@@ -450,6 +598,12 @@ async function assertProfileUsable(profile) {
     header.writeUInt32LE(8, 4)
     header.writeUInt16LE(tags, 8)
     let index = 0
+    /**
+     * @param {number} id
+     * @param {number} type
+     * @param {number} count
+     * @param {number} value
+     */
     const tag = (id, type, count, value) => {
       const at = 10 + index++ * 12
       header.writeUInt16LE(id, at)
@@ -491,7 +645,10 @@ async function assertProfileUsable(profile) {
   }
 }
 
-/** Resource 1039 (ICC), bounds checked independently of pixel decoding; supports PSD and PSB. */
+/**
+ * Resource 1039 (ICC), bounds checked independently of pixel decoding; supports PSD and PSB.
+ * @param {Buffer} buf
+ */
 function psdProfile(buf) {
   if (buf.length < 30 || buf.toString('ascii', 0, 4) !== '8BPS') return null
   const colorBytes = buf.readUInt32BE(26)
@@ -522,6 +679,11 @@ function psdProfile(buf) {
   return found
 }
 
+/**
+ * @param {number} width
+ * @param {number} height
+ * @param {Buffer} profile
+ */
 function rgbaTiffHeader(width, height, profile, depth = 8) {
   if (
     ![8, 16].includes(depth) ||
@@ -546,6 +708,12 @@ function rgbaTiffHeader(width, height, profile, depth = 8) {
   header.writeUInt32LE(8, 4)
   header.writeUInt16LE(tags, 8)
   let index = 0
+  /**
+   * @param {number} id
+   * @param {number} type
+   * @param {number} count
+   * @param {number} value
+   */
   const tag = (id, type, count, value) => {
     const at = 10 + index++ * 12
     header.writeUInt16LE(id, at)
@@ -570,7 +738,14 @@ function rgbaTiffHeader(width, height, profile, depth = 8) {
   return header
 }
 
-/** Write header and borrowed pixel buffer separately; no extra full-size PNG encode/copy. */
+/**
+ * Write header and borrowed pixel buffer separately; no extra full-size PNG encode/copy.
+ * @param {Buffer} input
+ * @param {number} width
+ * @param {number} height
+ * @param {Buffer} profile
+ * @param {{ inMemory?: boolean }} options
+ */
 async function profiledRgba(input, width, height, profile, depth = 8, options) {
   const header = rgbaTiffHeader(width, height, profile, depth)
   await assertProfileUsable(profile)
@@ -579,10 +754,21 @@ async function profiledRgba(input, width, height, profile, depth = 8, options) {
   return writeProfiledTiff(header, input, width, height, options)
 }
 
+/**
+ * @param {PrivateStage} stage
+ */
 function colourCleanup(stage) {
+  /** @type {ReturnType<typeof finishPrivateStage> | undefined} */
   let completion
   return () => completion || (completion = finishPrivateStage(stage))
 }
+/**
+ * @param {Buffer} header
+ * @param {Buffer} pixels
+ * @param {number} width
+ * @param {number} height
+ * @param {{ inMemory?: boolean }} [param4]
+ */
 async function writeProfiledTiff(header, pixels, width, height, { inMemory = false } = {}) {
   if (inMemory) {
     if (header.length + pixels.length > MAX_COMPOSITE_BYTES)
@@ -591,32 +777,35 @@ async function writeProfiledTiff(header, pixels, width, height, { inMemory = fal
   }
   const stage = await createPrivateStage(cacheRoot(), 'as-colour-'),
     file = path.join(stage.path, 'composite.tif')
-  let handle, failure
+  let handle, /** @type {StageFailure | undefined} */ failure
   try {
     await stage.reserveBytes(header.length + pixels.length)
     handle = await fs.promises.open(file, 'wx', 0o400)
     await handle.writeFile(header)
     await handle.writeFile(pixels)
   } catch (error) {
-    failure = error
+    failure = /** @type {StageFailure} */ (error)
   }
   try {
     if (handle) await handle.close()
   } catch (close) {
     if (failure) {
       failure.closeError = close
-      failure.message += ` Colour file close also failed: ${close.message}`
-    } else failure = close
+      failure.message += ` Colour file close also failed: ${/** @type {Error} */ (close).message}`
+    } else failure = /** @type {Error} */ (close)
   }
   if (failure) return finishPrivateStage(stage, failure)
   try {
     await stage.register(file, { readOnly: true })
   } catch (error) {
-    return finishPrivateStage(stage, error)
+    return finishPrivateStage(stage, /** @type {RecoverableError} */ (error))
   }
   return { input: file, width, height, cleanup: colourCleanup(stage) }
 }
 
+/**
+ * @param {string} detail
+ */
 function cmykError(detail) {
   return new Error(
     `The CMYK sheet cannot be delivered safely (${detail}). ` +
@@ -625,6 +814,10 @@ function cmykError(detail) {
   )
 }
 
+/**
+ * @param {Buffer} buf
+ * @param {Need} need
+ */
 function cmykHeader(buf, need) {
   need(0, 30)
   if (buf.toString('ascii', 0, 4) !== '8BPS' || buf.readUInt16BE(24) !== 4) throw cmykError('not a CMYK PSD/PSB')
@@ -643,7 +836,13 @@ function cmykHeader(buf, need) {
   return { version, channels, height, width, depth, expected }
 }
 
-/** This scan's bounds and messages differ from scanResources, so the two stay apart. */
+/**
+ * This scan's bounds and messages differ from scanResources, so the two stay apart.
+ * @param {Buffer} buf
+ * @param {number} start
+ * @param {number} end
+ * @param {Need} need
+ */
 function scanCmykResources(buf, start, end, need) {
   let realMerged = null
   for (let r = start; r < end;) {
@@ -667,12 +866,24 @@ function scanCmykResources(buf, start, end, need) {
   return realMerged
 }
 
+/**
+ * @param {Buffer} planar
+ * @param {Planes & { expected: number }} param1
+ * @param {boolean} alpha
+ */
 function unmatteCmyk(planar, { width, height, channels, depth, expected }, alpha) {
   const sample = depth / 8
   const data = Buffer.allocUnsafe(expected),
     pixels = width * height,
     maximum = depth === 8 ? 255 : 65535
+  /**
+   * @param {number} position
+   */
   const read = (position) => (depth === 8 ? planar[position] : planar.readUInt16BE(position))
+  /**
+   * @param {number} position
+   * @param {number} value
+   */
   const write = (position, value) => {
     if (depth === 8) data[position] = value
     else data.writeUInt16LE(value, position)
@@ -689,7 +900,10 @@ function unmatteCmyk(planar, { width, height, channels, depth, expected }, alpha
   return data
 }
 
-/** Native CMYK compatibility samples, without ag-psd's naive CMYK→RGB preview conversion. */
+/**
+ * Native CMYK compatibility samples, without ag-psd's naive CMYK→RGB preview conversion.
+ * @param {Buffer} buf
+ */
 function decodeCmykComposite(buf) {
   const need = boundsCheck(buf, cmykError)
   const head = cmykHeader(buf, need)
@@ -703,6 +917,9 @@ function decodeCmykComposite(buf) {
   if (scanCmykResources(buf, resourceStart, resourceEnd, need) === false)
     throw cmykError('the document declares no real merged composite')
   const lengthBytes = version === 2 ? 8 : 4
+  /**
+   * @param {number} where
+   */
   const sectionLength = (where) => {
     need(where, lengthBytes)
     const value = version === 2 ? buf.readBigUInt64BE(where) : BigInt(buf.readUInt32BE(where))
@@ -720,6 +937,11 @@ function decodeCmykComposite(buf) {
   return { data: unmatteCmyk(planar, head, alpha), width, height, channels, depth, alpha }
 }
 
+/**
+ * @param {CmykComposite} composite
+ * @param {Buffer} profile
+ * @param {{ inMemory?: boolean }} options
+ */
 async function profiledCmyk(composite, profile, options) {
   await assertProfileUsable(profile)
   if (profile.toString('ascii', 16, 20) !== 'CMYK') throw cmykError('source profile is not CMYK')
@@ -734,6 +956,12 @@ async function profiledCmyk(composite, profile, options) {
   header.writeUInt32LE(8, 4)
   header.writeUInt16LE(tags, 8)
   let index = 0
+  /**
+   * @param {number} id
+   * @param {number} type
+   * @param {number} count
+   * @param {number} value
+   */
   const tag = (id, type, count, value) => {
     const at = 10 + index++ * 12
     header.writeUInt16LE(id, at)
@@ -759,6 +987,7 @@ async function profiledCmyk(composite, profile, options) {
   return writeProfiledTiff(header, data, width, height, options)
 }
 
+/** @type {Promise<Buffer> | null} */
 let defaultRgbProfile = null
 async function untaggedRgbProfile() {
   if (!defaultRgbProfile)
@@ -768,11 +997,15 @@ async function untaggedRgbProfile() {
         .withIccProfile('srgb')
         .jpeg()
         .toBuffer()
-      return (await sharp(image).metadata()).icc
+      return /** @type {Buffer} */ ((await sharp(image).metadata()).icc)
     })()
   return defaultRgbProfile
 }
 
+/**
+ * @param {Buffer} data
+ * @param {number} depth
+ */
 function hasNonBlackPixel(data, depth) {
   const sample = depth / 8
   for (let i = 0; i < data.length; i += 4 * sample)
@@ -780,7 +1013,13 @@ function hasNonBlackPixel(data, depth) {
   return false
 }
 
-/** The stored composite when it can be trusted, or null when only the engine can render the document. */
+/**
+ * The stored composite when it can be trusted, or null when only the engine can render the document.
+ * @param {Buffer} buf
+ * @param {CompositeSource} source
+ * @param {Buffer | null} profile
+ * @param {boolean} inMemory
+ */
 async function storedComposite(buf, source, profile, inMemory) {
   if (!(source.mode === 3 && source.realMerged !== false && [8, 16].includes(source.depth))) return null
   const img = decodeRgbComposite(buf, source)
@@ -791,16 +1030,24 @@ async function storedComposite(buf, source, profile, inMemory) {
     })
   return {
     input: img.data,
-    raw: { width: img.width, height: img.height, channels: 4 },
+    raw: { width: img.width, height: img.height, channels: /** @type {4} */ (4) },
     width: img.width,
     height: img.height,
   }
 }
 
-/** Renders the frozen bytes in a session of its own. Returns the failure, if there was one. */
+/**
+ * Renders the frozen bytes in a session of its own. Returns the failure, if there was one.
+ * @param {typeof import('./photocraft').PhotoCraftSession} PhotoCraftSession
+ * @param {string} frozen
+ * @param {string} out
+ * @param {Buffer} buf
+ * @param {PrivateStage} stage
+ * @param {CompositeSource} source
+ */
 async function renderInEngine(PhotoCraftSession, frozen, out, buf, stage, source) {
   let pc = null,
-    failure
+    /** @type {StageFailure | undefined} */ failure
   try {
     // The source can change after readPsdBuffer's verification, including A→B→A
     // changes hidden from later source hashes. The engine must consume these exact
@@ -813,19 +1060,24 @@ async function renderInEngine(PhotoCraftSession, frozen, out, buf, stage, source
     await pc.run('edit.convertToProfile', SRGB_POLICY)
     await pc.call('doc.save', { path: pc.writePath(out) })
   } catch (error) {
-    failure = error
+    failure = /** @type {StageFailure} */ (error)
   }
   try {
     if (pc) await pc.close()
   } catch (close) {
     if (failure) {
       failure.closeError = close
-      failure.message += ` PhotoCraft close also failed: ${close.message}`
-    } else failure = close
+      failure.message += ` PhotoCraft close also failed: ${/** @type {Error} */ (close).message}`
+    } else failure = /** @type {Error} */ (close)
   }
   return failure
 }
 
+/**
+ * @param {PrivateStage} stage
+ * @param {string} out
+ * @param {Buffer | null} profile
+ */
 async function verifiedEngineOutput(stage, out, profile) {
   await stage.assertFiles()
   await stage.register(out)
@@ -840,9 +1092,16 @@ async function verifiedEngineOutput(stage, out, profile) {
 }
 
 /**
+ * Decoded sheet pixels: an image file or buffer for sharp, the raw layout when the buffer is raw pixels, and the
+ * cleanup that retires the private stage holding the file.
+ * @typedef {{ input: Buffer | string, raw?: { width: number, height: number, channels: 1 | 2 | 3 | 4 },
+ *   width: number, height: number, cleanup?: () => Promise<unknown> }} PsdPixels
+ */
+/**
  * Shared verified PSD pixels for production sheets and original template backdrops.
  * @param {string} psdPath
  * @param {{ buffer?: Buffer, inMemory?: boolean }} [options]
+ * @returns {Promise<PsdPixels>}
  */
 async function psdPixels(psdPath, { buffer, inMemory = false } = {}) {
   const buf = buffer || (await readPsdBuffer(psdPath))
@@ -872,7 +1131,7 @@ async function psdPixels(psdPath, { buffer, inMemory = false } = {}) {
   try {
     return await verifiedEngineOutput(stage, out, profile)
   } catch (error) {
-    return finishPrivateStage(stage, error)
+    return finishPrivateStage(stage, /** @type {RecoverableError} */ (error))
   }
 }
 

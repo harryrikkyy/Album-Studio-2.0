@@ -12,20 +12,48 @@ const MAX_JOURNAL_BYTES = 65536
 const MAX_SHEET_BYTES = Number.MAX_SAFE_INTEGER
 const STAGE = /^render-[a-f0-9-]{36}$/
 const SHA = /^[a-f0-9]{64}$/
+/**
+ * @param {string} file
+ */
 const stat = (file) =>
   fs.promises.lstat(file, { bigint: true }).catch((error) => {
     if (error.code === 'ENOENT') return null
     throw error
   })
+/**
+ * @param {{ dev: unknown, ino: unknown } | null | undefined} a
+ * @param {{ dev: unknown, ino: unknown } | null | undefined} b
+ */
 const sameNode = (a, b) => !!a && !!b && String(a.dev) === String(b.dev) && String(a.ino) === String(b.ino)
+/**
+ * @param {Comparable | null | undefined} a
+ * @param {Comparable | null | undefined} b
+ */
 const content = (a, b) => !!a && !!b && a.digest === b.digest && a.size === b.size
-const matches = (a, b) => content(a, b) && a.stamp === b.stamp
-const owned = (a, b) => matches(a, b) && sameNode(a.node, b.node) && a.mode === b.mode
+/**
+ * @param {Comparable | null | undefined} a
+ * @param {Comparable | null | undefined} b
+ */
+const matches = (a, b) => content(a, b) && /** @type {Comparable} */ (a).stamp === /** @type {Comparable} */ (b).stamp
+/**
+ * @param {Comparable | null | undefined} a
+ * @param {Comparable | null | undefined} b
+ */
+const owned = (a, b) =>
+  matches(a, b) &&
+  sameNode(/** @type {Comparable} */ (a).node, /** @type {Comparable} */ (b).node) &&
+  /** @type {Comparable} */ (a).mode === /** @type {Comparable} */ (b).mode
+/**
+ * @param {string} what
+ */
 const changed = (what) =>
   new Error(
     `The ${what} changed during rendering. ` +
       'Existing files and detached recovery snapshots were preserved; review them before retrying.',
   )
+/**
+ * @param {(() => unknown) | undefined} check
+ */
 function stopped(check) {
   if (check && check()) {
     /** @type {RecoverableError} */
@@ -53,8 +81,91 @@ const {
 } = require('./publication_io').createPublicationIO({ subject: 'render', changed, readRecord })
 /** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
 /** @typedef {import('./verified_file').FileRecord} FileRecord */
+/** @typedef {import('./verified_file').FileNode} FileNode */
+/** @typedef {import('./publication_io').KnownSnapshots} KnownSnapshots */
+/** @typedef {import('./sheets').RenderCache} RenderCache */
+/** @typedef {import('./sheets').SheetRecord} SheetRecord */
+/** @typedef {Omit<FileRecord, 'bytes'>} RecordDescription */
+/**
+ * What two files are compared by: a verified record, a journal's description of one, or a foreign public entry.
+ * @typedef {{
+ *   digest?: string,
+ *   size?: string,
+ *   stamp?: string,
+ *   node?: FileNode,
+ *   mode?: number,
+ *   foreign?: boolean,
+ * }} Comparable
+ */
+/** @typedef {{ albumFile: string, outputFolder: string }} RenderPaths */
+/**
+ * @typedef {{
+ *   assertOwned: () => unknown,
+ *   assertOutput: (requested: string) => unknown,
+ *   isCancelled?: () => unknown,
+ *   validateSnapshot?: () => unknown,
+ * }} RenderCapabilities
+ */
+/**
+ * @typedef {RenderPaths & {
+ *   spreadId: string,
+ *   source: string,
+ *   sourceDigest: string,
+ *   expectedProjectRevision: string,
+ *   cacheBefore: string | null,
+ *   sheetBefore: { digest: string, stamp: string, size?: string } | null,
+ *   cacheNext: RenderCache & { spreads: Record<string, SheetRecord> },
+ * }} RenderPublication
+ */
+/** @typedef {Awaited<ReturnType<typeof contextOf>>} RenderContext */
+/** @typedef {ReturnType<typeof renderEntryNames>} EntryNames */
+/**
+ * @typedef {{
+ *   kind: string,
+ *   target: string,
+ *   before: RecordDescription | null,
+ *   after: RecordDescription,
+ *   old: string,
+ *   next: string,
+ *   install: string,
+ *   capture: string,
+ *   discard: string,
+ * }} RenderEntry
+ */
+/**
+ * @typedef {{
+ *   version: number,
+ *   albumFile: string,
+ *   output: string,
+ *   name: string,
+ *   stageNode: FileNode,
+ *   spreadId: string,
+ *   projectRevision: string,
+ *   entries: RenderEntry[],
+ *   commitNode?: FileNode,
+ * }} RenderJournal
+ */
+/**
+ * @typedef {Awaited<ReturnType<typeof readRenderRevisions>> & {
+ *   logicalSheet: string,
+ *   proposed: SheetRecord,
+ * }} RenderSources
+ */
+/** @param {string} file */
 const fingerprintRenderFile = (file) => readRecord(file)
-const description = (r) => r && Object.fromEntries(Object.entries(r).filter(([key]) => key !== 'bytes'))
+/**
+ * @template {FileRecord | null} T
+ * @param {T} r
+ * @returns {T extends FileRecord ? RecordDescription : null}
+ */
+const description = (r) =>
+  /** @type {T extends FileRecord ? RecordDescription : null} */ (
+    r && Object.fromEntries(Object.entries(r).filter(([key]) => key !== 'bytes'))
+  )
+/**
+ * @param {RenderPaths} p
+ * @param {RenderCapabilities} capabilities
+ */
 async function contextOf(p, capabilities) {
   if (
     !capabilities ||
@@ -91,6 +202,9 @@ async function contextOf(p, capabilities) {
     capabilities,
   }
 }
+/**
+ * @param {RenderContext} c
+ */
 async function assertContext(c) {
   await c.capabilities.assertOwned()
   await c.capabilities.assertOutput(c.logicalOutput)
@@ -103,6 +217,11 @@ async function assertContext(c) {
   )
     throw changed('project/output capability identity')
 }
+/**
+ * @param {string} stage
+ * @param {RecoverableError} error
+ * @param {object} [result]
+ */
 function failureAt(stage, error, committed = false, result) {
   const retained = error.recoveryStage || stage
   /** @type {RecoverableError} */
@@ -122,7 +241,14 @@ function failureAt(stage, error, committed = false, result) {
   }
   return failure
 }
+/**
+ * @param {any} n
+ */
 const validNode = (n) => n && /^\d+$/.test(n.dev) && /^\d+$/.test(n.ino)
+/**
+ * @param {any} r
+ * @param {number} maximum
+ */
 const validRecord = (r, maximum) =>
   r &&
   SHA.test(r.digest || '') &&
@@ -135,8 +261,17 @@ const validRecord = (r, maximum) =>
   r.mode <= 0o777 &&
   Number.isFinite(r.mtimeMs) &&
   Number.isFinite(r.atimeMs)
+/**
+ * @param {unknown} id
+ */
 const validSpreadId = (id) => typeof id === 'string' && /^spread_[a-zA-Z0-9_-]+$/.test(id) && id.length <= 200
 // A journal of this context's project and output, written in this exact stage directory.
+/**
+ * @param {any} journal
+ * @param {RenderContext} c
+ * @param {string} stage
+ * @param {FileNode} stageNode
+ */
 function ownJournal(journal, c, stage, stageNode) {
   return (
     !!journal &&
@@ -154,6 +289,9 @@ function ownJournal(journal, c, stage, stageNode) {
   )
 }
 // A publication names a stable spread, an absolute staged source and exact prior, source and project revisions.
+/**
+ * @param {RenderPublication} p
+ */
 function validPublication(p) {
   return (
     !!p &&
@@ -168,6 +306,9 @@ function validPublication(p) {
   )
 }
 // The fixed names and size limit of a journal entry: the sheet first, then the cache.
+/**
+ * @param {number} i
+ */
 function renderEntryNames(i) {
   const kind = i ? 'cache' : 'sheet',
     extension = i ? '.json' : '.psd'
@@ -179,6 +320,12 @@ function renderEntryNames(i) {
     install: `install-${kind}${extension}`,
   }
 }
+/**
+ * @param {any} entry
+ * @param {number} i
+ * @param {string[]} targets
+ * @param {EntryNames} names
+ */
 function validRenderEntry(entry, i, targets, names) {
   return (
     !!entry &&
@@ -195,15 +342,21 @@ function validRenderEntry(entry, i, targets, names) {
 }
 // Each retained copy of an entry: absent where the entry records none, present where an old or next
 // copy is required, and the recorded revision (old and next read-only, the rest the same file).
+/**
+ * @param {KnownSnapshots | undefined} known
+ * @param {string} stage
+ * @param {RenderEntry} entry
+ * @param {EntryNames} names
+ */
 async function checkRenderRetained(known, stage, entry, names) {
   const { old, next, install, limit } = names
-  for (const [name, expected, identity] of [
+  for (const [name, expected, identity] of /** @type {[string, RecordDescription | null, boolean][]} */ ([
     [old, entry.before, false],
     [next, entry.after, false],
     [install, entry.after, true],
     [entry.capture, entry.before, true],
     [entry.discard, entry.after, true],
-  ]) {
+  ])) {
     const actual = await retainedRecord(known, path.join(stage, name), limit)
     if (
       (!expected && actual) ||
@@ -217,6 +370,11 @@ async function checkRenderRetained(known, stage, entry, names) {
 }
 // Every name in the stage is allowed by the journal (or a restore copy) and an independent regular
 // file, and an uncommitted marker is no larger than a journal.
+/**
+ * @param {string} stage
+ * @param {string[]} present
+ * @param {Set<string>} allowed
+ */
 async function checkRenderStage(stage, present, allowed) {
   for (const name of present) {
     if (!allowed.has(name) && !/^restore-(sheet|cache)-[a-f0-9-]{36}$/.test(name))
@@ -227,6 +385,11 @@ async function checkRenderStage(stage, present, allowed) {
   }
 }
 // Whether the stage holds a durable commit marker for exactly this journal revision.
+/**
+ * @param {string} stage
+ * @param {RenderJournal} journal
+ * @param {FileRecord} raw
+ */
 async function renderCommit(stage, journal, raw) {
   const marker = await readRecord(path.join(stage, 'commit.json'), MAX_JOURNAL_BYTES, true)
   if (!marker) return false
@@ -242,6 +405,11 @@ async function renderCommit(stage, journal, raw) {
     throw new Error('The render commit marker does not match the exact journal revision.')
   return true
 }
+/**
+ * @param {RenderContext} c
+ * @param {string} stage
+ * @param {KnownSnapshots} [known]
+ */
 async function journalOf(c, stage, known, contents = true) {
   const stageNode = await directory(stage),
     raw = await readRecord(path.join(stage, 'journal.json'), MAX_JOURNAL_BYTES, true)
@@ -268,12 +436,22 @@ async function journalOf(c, stage, known, contents = true) {
   await checkRenderStage(stage, present, allowed)
   return { journal, digest: raw.digest, committed: await renderCommit(stage, journal, raw), names: present }
 }
+/**
+ * @param {string} file
+ * @param {number} maximum
+ * @param {string} expectedDigest
+ */
 async function optionalPublic(file, maximum, expectedDigest) {
   const info = await stat(file)
   if (!info) return null
   if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1n) return { foreign: true }
   return readRecord(file, maximum, false, { expectedDigest })
 }
+/**
+ * @param {RenderContext} c
+ * @param {RenderJournal} journal
+ * @param {boolean} pending
+ */
 async function inspect(c, journal, pending) {
   await assertContext(c)
   const results = []
@@ -287,6 +465,13 @@ async function inspect(c, journal, pending) {
   }
   return results
 }
+/**
+ * @param {RenderContext} c
+ * @param {string} stage
+ * @param {RenderEntry} entry
+ * @param {string} file
+ * @param {FileRecord | null} actual
+ */
 async function returnCaptured(c, stage, entry, file, actual) {
   if (!actual || (await stat(entry.target))) return
   const restore = path.join(stage, `restore-${entry.kind}-${crypto.randomUUID()}`)
@@ -295,9 +480,14 @@ async function returnCaptured(c, stage, entry, file, actual) {
   try {
     await move(restore, entry.target)
   } catch (error) {
-    if (!['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw error
+    if (!['EEXIST', 'ENOTEMPTY'].includes(/** @type {{ code: string }} */ (error).code)) throw error
   }
 }
+/**
+ * @param {RenderContext} c
+ * @param {string} stage
+ * @param {KnownSnapshots} [known]
+ */
 async function retire(c, stage, known) {
   await journalOf(c, stage, known)
   await assertContext(c)
@@ -308,13 +498,14 @@ async function retire(c, stage, known) {
   try {
     await move(stage, destination)
   } catch (error) {
-    if (!(await stat(stage)) && sameNode(before, await stat(destination))) throw failureAt(destination, error)
+    if (!(await stat(stage)) && sameNode(before, await stat(destination)))
+      throw failureAt(destination, /** @type {RecoverableError} */ (error))
     throw error
   }
   try {
     await journalOf(c, destination, known)
   } catch (error) {
-    throw failureAt(destination, error)
+    throw failureAt(destination, /** @type {RecoverableError} */ (error))
   }
   return destination
 }
@@ -322,6 +513,11 @@ async function retire(c, stage, known) {
 // so retained snapshots stay bounded per spread. A history goes only when its committed journal
 // records that exact directory and names every entry in it; restored, unreadable or changed
 // histories are kept. A failed removal keeps the rest: the publication has committed.
+/**
+ * @param {RenderContext} c
+ * @param {string} kept
+ * @param {string} spreadId
+ */
 async function pruneHistory(c, kept, spreadId) {
   try {
     const history = path.dirname(kept)
@@ -337,6 +533,10 @@ async function pruneHistory(c, kept, spreadId) {
     /* The remaining histories are retained. */
   }
 }
+/**
+ * @param {RenderContext} c
+ * @param {string} stage
+ */
 async function recoverStage(c, stage) {
   let committed = false
   try {
@@ -372,9 +572,12 @@ async function recoverStage(c, stage) {
     // A durable commit is final. Later customer edits are never rewritten during retirement.
     return { state: committed ? 'committed' : 'restored', historyPath: await retire(c, stage) }
   } catch (error) {
-    throw failureAt(stage, error, committed)
+    throw failureAt(stage, /** @type {RecoverableError} */ (error), committed)
   }
 }
+/**
+ * @param {RenderContext} c
+ */
 async function recoverInContext(c) {
   await assertContext(c)
   const recovered = [],
@@ -389,7 +592,10 @@ async function recoverInContext(c) {
   }
   return { recovered, orphanStages }
 }
-/** Editors without a project recovery capability must defer an interrupted render. */
+/**
+ * Editors without a project recovery capability must defer an interrupted render.
+ * @param {string} output
+ */
 async function assertRendersSettled(output) {
   const metadata = path.join(output, '.album-studio')
   if (!(await stat(metadata))) return
@@ -412,9 +618,17 @@ async function assertRendersSettled(output) {
   }
   if (!sameNode(identity, await directory(metadata))) throw changed('render recovery directory identity')
 }
+/**
+ * @param {RenderPaths} p
+ * @param {RenderCapabilities} capabilities
+ */
 async function recoverRenders(p, capabilities) {
   return recoverInContext(await contextOf(p, capabilities))
 }
+/**
+ * @param {RenderContext} c
+ * @param {RenderPublication} p
+ */
 async function checkSnapshot(c, p) {
   await assertContext(c)
   stopped(c.capabilities.isCancelled)
@@ -423,6 +637,10 @@ async function checkSnapshot(c, p) {
   if (c.capabilities.validateSnapshot) await c.capabilities.validateSnapshot()
   stopped(c.capabilities.isCancelled)
 }
+/**
+ * @param {FileRecord | null} record
+ * @param {string} albumFile
+ */
 function parseCache(record, albumFile) {
   if (!record) return {}
   let value
@@ -444,6 +662,9 @@ function parseCache(record, albumFile) {
 }
 
 // The optional snapshot and cancellation validators, where given, are functions.
+/**
+ * @param {RenderCapabilities} capabilities
+ */
 function validRenderCapabilities(capabilities) {
   return !(
     (capabilities &&
@@ -453,6 +674,10 @@ function validRenderCapabilities(capabilities) {
   )
 }
 // The exact public sheet and cache this publication replaces, and its verified staged source.
+/**
+ * @param {RenderContext} c
+ * @param {RenderPublication} p
+ */
 async function readRenderRevisions(c, p) {
   const sheet = path.join(c.sheets, `${p.spreadId}.psd`),
     cacheFile = path.join(c.metadata, 'render-cache.json')
@@ -475,6 +700,12 @@ async function readRenderRevisions(c, p) {
 }
 // The next cache names this project and spread, leaves every other spread as it was and keeps the
 // sheet at its reserved path. Returns the spread's proposed record.
+/**
+ * @param {RenderPublication} p
+ * @param {RenderContext} c
+ * @param {any} oldCache
+ * @param {string} logicalSheet
+ */
 function checkNextCache(p, c, oldCache, logicalSheet) {
   if (
     !p.cacheNext ||
@@ -487,6 +718,9 @@ function checkNextCache(p, c, oldCache, logicalSheet) {
   )
     throw new Error('The next render cache must identify the canonical project and rendered spread.')
   if (oldCache.version === 2) {
+    /**
+     * @param {{ spreads: Record<string, unknown> }} value
+     */
     const unchanged = (value) => Object.fromEntries(Object.entries(value.spreads).filter(([id]) => id !== p.spreadId))
     if (!isDeepStrictEqual(unchanged(oldCache), unchanged(p.cacheNext)))
       throw new Error('The next render cache changes another spread; preserve its exact ownership record.')
@@ -501,8 +735,22 @@ function checkNextCache(p, c, oldCache, logicalSheet) {
 }
 // Retains detached copies of the source, the current sheet and cache and the next cache in the
 // private folder, then writes the immutable journal that names them.
+/**
+ * @param {RenderContext} c
+ * @param {RenderPublication} p
+ * @param {string} prepared
+ * @param {string} name
+ * @param {KnownSnapshots} known
+ * @param {RenderSources} sources
+ */
 async function prepareRender(c, p, prepared, name, known, sources) {
   const { sheet, cacheFile, beforeSheet, beforeCache, source, logicalSheet, proposed } = sources
+  /**
+   * @param {string} from
+   * @param {string} file
+   * @param {FileRecord} expected
+   * @param {number} [mode]
+   */
   const retainCopy = async (from, file, expected, mode) => {
     const target = path.join(prepared, file),
       record = await copyDetached(from, target, expected, mode)
@@ -576,6 +824,14 @@ async function prepareRender(c, p, prepared, name, known, sources) {
 }
 // Captures each current public file into the stage and installs its prepared copy, re-checking the
 // snapshot, the journal and each file's identity around every move.
+/**
+ * @param {RenderContext} c
+ * @param {RenderPublication} p
+ * @param {string} stage
+ * @param {RenderEntry[]} entries
+ * @param {KnownSnapshots} known
+ * @param {() => Promise<unknown>} exactJournal
+ */
 async function installRender(c, p, stage, entries, known, exactJournal) {
   for (const entry of entries) {
     await checkSnapshot(c, p)
@@ -603,6 +859,15 @@ async function installRender(c, p, stage, entries, known, exactJournal) {
 }
 // Confirms the published pair is this publication's, then writes, verifies and moves the commit
 // marker that makes it final.
+/**
+ * @param {RenderContext} c
+ * @param {RenderPublication} p
+ * @param {string} stage
+ * @param {RenderJournal} journal
+ * @param {string} journalRevision
+ * @param {FileNode} commitNode
+ * @param {() => Promise<unknown>} exactJournal
+ */
 async function commitRender(c, p, stage, journal, journalRevision, commitNode, exactJournal) {
   await exactJournal()
   const publicEntries = await inspect(c, journal, true)
@@ -628,6 +893,15 @@ async function commitRender(c, p, stage, journal, journalRevision, commitNode, e
 }
 // After a failed publication: decide whether the stage was exposed, recover it, and report where
 // the evidence stays and whether the pair had committed.
+/**
+ * @param {RenderContext} c
+ * @param {RecoverableError} error
+ * @param {string} prepared
+ * @param {string} stage
+ * @param {boolean} exposed
+ * @param {boolean} committed
+ * @param {object | undefined} result
+ */
 async function failedRender(c, error, prepared, stage, exposed, committed, result) {
   if (!exposed && !(await stat(prepared)) && (await stat(stage))) exposed = true
   if (exposed && (await stat(stage))) {
@@ -638,10 +912,10 @@ async function failedRender(c, error, prepared, stage, exposed, committed, resul
       error.recoveryStage = recovery.historyPath
       if (!state.committed) error.renderRestored = true
     } catch (recovery) {
-      error.message += ` ${recovery.message}`
-      error.recoveryStage = recovery.recoveryStage || stage
+      error.message += ` ${/** @type {RecoverableError} */ (recovery).message}`
+      error.recoveryStage = /** @type {RecoverableError} */ (recovery).recoveryStage || stage
       error.recoveryRequired = true
-      if (recovery.renderCommitted) committed = true
+      if (/** @type {RecoverableError} */ (recovery).renderCommitted) committed = true
     }
   }
   return failureAt(exposed ? stage : prepared, error, committed, result)
@@ -653,6 +927,8 @@ async function failedRender(c, error, prepared, stage, exposed, committed, resul
  * cacheNext carries the complete next cache and recipe record; this function fills the final
  * detached install's path/stamp/digest before writing the immutable journal. Logical output
  * paths stay logical in the cache; physical paths are journal capability checks only.
+ * @param {RenderPublication} p
+ * @param {RenderCapabilities} capabilities
  */
 async function publishRender(p, capabilities) {
   if (!validPublication(p))
@@ -668,6 +944,7 @@ async function publishRender(p, capabilities) {
   const prepared = await fs.promises.mkdtemp(path.join(c.metadata, '.render-prepare-')),
     name = `render-${crypto.randomUUID()}`,
     stage = path.join(c.metadata, name)
+  /** @type {KnownSnapshots} */
   const known = new Map()
   let exposed = false,
     committed = false,
@@ -698,7 +975,7 @@ async function publishRender(p, capabilities) {
     await pruneHistory(c, historyPath, p.spreadId)
     return { ...result, historyPath }
   } catch (error) {
-    throw await failedRender(c, error, prepared, stage, exposed, committed, result)
+    throw await failedRender(c, /** @type {RecoverableError} */ (error), prepared, stage, exposed, committed, result)
   }
 }
 

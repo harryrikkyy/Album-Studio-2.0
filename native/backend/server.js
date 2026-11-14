@@ -14,15 +14,37 @@ const util = require('util')
 const { jsonLines, MAX_LINE_BYTES } = require('./lib/json_lines')
 const { createProtocolWriter } = require('./lib/protocol_writer')
 const { validateRequest, validateResult, validateEvent, serializeError } = require('../contracts/runtime')
-/** @typedef {import('../contracts/runtime').RecoverableError} RecoverableError */
+/**
+ * @typedef {import('../contracts/runtime').RecoverableError} RecoverableError
+ * @typedef {import('../contracts/types').RequestEnvelope} RequestEnvelope
+ * @typedef {import('./methods').MethodContext} MethodContext
+ */
+/**
+ * The methods by name. A handler's params depend on its method, which the server has checked them against
+ * before the call.
+ * @typedef {Record<string, ((p: never, ctx: MethodContext) => unknown) | undefined>} Registry
+ */
+/**
+ * What the server knows of a request while it is being answered.
+ * @typedef {{
+ *   request?: RequestEnvelope,
+ *   id?: number,
+ *   invoked: boolean,
+ *   completed: boolean,
+ *   held: boolean,
+ * }} Call
+ */
 
 // stdout is the protocol: anything a module prints (some shared modules log with
 // console.log) goes to stderr, the shell's log, instead of breaking a reply line.
-for (const level of ['log', 'info', 'debug']) {
+for (const level of /** @type {const} */ (['log', 'info', 'debug'])) {
   console[level] = (...args) => process.stderr.write(util.format(...args) + '\n')
 }
 
-/** The request on a line, or undefined when the line is dropped. */
+/**
+ * The request on a line, or undefined when the line is dropped.
+ * @param {unknown} line
+ */
 function parsedRequest(line) {
   if (typeof line !== 'string' || Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES) return undefined
   try {
@@ -33,7 +55,10 @@ function parsedRequest(line) {
   }
 }
 
-/** The id to answer, if the request has one. Read before validation so a bad request still gets a reply. */
+/**
+ * The id to answer, if the request has one. Read before validation so a bad request still gets a reply.
+ * @param {RequestEnvelope | null | undefined} request
+ */
 function replyId(request) {
   if (request && typeof request === 'object' && Number.isSafeInteger(request.id) && request.id > 0) return request.id
   return undefined
@@ -45,6 +70,10 @@ function replyId(request) {
  */
 const refused = (message, fields) => Object.assign(new Error(message), fields)
 
+/**
+ * @param {Registry} registry
+ * @param {string} method
+ */
 function handlerFor(registry, method) {
   const fn = Object.prototype.hasOwnProperty.call(registry, method) ? registry[method] : null
   if (typeof fn !== 'function') throw refused(`unknown method \`${method}\``, { code: 'METHOD_UNKNOWN' })
@@ -53,18 +82,23 @@ function handlerFor(registry, method) {
 
 // The writer refused these whole, with nothing submitted, so the request can still be answered.
 const REFUSED_WHOLE = ['PROTOCOL_MESSAGE_LIMIT', 'PROTOCOL_SERIALIZE']
+/** @param {RecoverableError} error */
 const channelFailed = (error) =>
   typeof error.code === 'string' && error.code.startsWith('PROTOCOL_') && !REFUSED_WHOLE.includes(error.code)
 
-/** The reply to a request that failed, or null when there is no id to answer. */
+/**
+ * The reply to a request that failed, or null when there is no id to answer.
+ * @param {RecoverableError} error
+ * @param {Call} call
+ */
 function failureReply(error, { request, id, invoked, completed }) {
   if (id === undefined) {
     process.stderr.write('backend: ignored malformed request without a valid reply id\n')
     return null
   }
-  if (error.code === 'METHOD_UNKNOWN' && typeof request.method === 'string')
-    error.message = `unknown method \`${request.method.slice(0, 1024)}\``
-  if (completed && ['CONTRACT_INVALID', ...REFUSED_WHOLE].includes(error.code)) {
+  if (error.code === 'METHOD_UNKNOWN' && typeof (/** @type {RequestEnvelope} */ (request).method) === 'string')
+    error.message = `unknown method \`${/** @type {RequestEnvelope} */ (request).method.slice(0, 1024)}\``
+  if (completed && ['CONTRACT_INVALID', ...REFUSED_WHOLE].includes(/** @type {string} */ (error.code))) {
     error.message =
       'The operation completed, but its reply did not match the supported format. ' +
       `Reopen the album to verify its state before retrying. ${error.message}`
@@ -93,7 +127,9 @@ if (require.main === module && process.argv[2] === '--native-publication') {
   const { permits } = require('./lib/account')
   const { methods } = require('./methods')
   const output = createProtocolWriter(process.stdout)
+  /** @type {Error | null} */
   let channelFailure = null
+  /** @param {Error} error */
   function outputFailed(error) {
     if (channelFailure) return
     channelFailure = error
@@ -108,7 +144,11 @@ if (require.main === module && process.argv[2] === '--native-publication') {
     }
   }
 
-  /** Push an unsolicited event to the interface (progress, completion). */
+  /**
+   * Push an unsolicited event to the interface (progress, completion).
+   * @param {string} event
+   * @param {unknown} data
+   */
   function emit(event, data) {
     const pending = output.write(validateEvent({ event, data }))
     // Progress producers may be synchronous. Every event write is still observed;
@@ -117,6 +157,15 @@ if (require.main === module && process.argv[2] === '--native-publication') {
     return pending
   }
 
+  /**
+   * @param {{
+   *   registry?: Registry,
+   *   allowed?: (method: string) => boolean,
+   *   reply?: (reply: object) => Promise<unknown>,
+   *   event?: (event: string, data: unknown) => unknown,
+   *   maximum?: number,
+   * }} [options]
+   */
   function createDispatcher({
     registry = methods,
     allowed = permits,
@@ -127,7 +176,9 @@ if (require.main === module && process.argv[2] === '--native-publication') {
     if (!Number.isSafeInteger(maximum) || maximum < 1 || maximum > 128)
       throw new Error('Choose a request concurrency limit from 1 to 128.')
     const active = new Set()
+    /** @param {unknown} line */
     return async function dispatch(line) {
+      /** @type {Call} */
       const call = { request: undefined, id: undefined, invoked: false, completed: false, held: false }
       try {
         call.request = parsedRequest(line)
@@ -146,14 +197,15 @@ if (require.main === module && process.argv[2] === '--native-publication') {
         active.add(call.id)
         call.held = true
         call.invoked = true
-        const value = await fn(params, { emit: event }),
+        const value = await /** @type {(p: object, ctx: MethodContext) => unknown} */ (fn)(params, { emit: event }),
           result = value === undefined ? null : value
         call.completed = true
         validateResult(method, result)
         await reply({ id: call.id, ok: true, result })
       } catch (error) {
-        if (channelFailed(error)) throw error // never send a second, possibly duplicate reply after a channel failure
-        const failure = failureReply(error, call)
+        // never send a second, possibly duplicate reply after a channel failure
+        if (channelFailed(/** @type {RecoverableError} */ (error))) throw error
+        const failure = failureReply(/** @type {RecoverableError} */ (error), call)
         if (failure) await reply(failure)
       } finally {
         if (call.held) active.delete(call.id)
@@ -191,9 +243,10 @@ if (require.main === module && process.argv[2] === '--native-publication') {
     // An unexpected error leaves this process in an unknown state, possibly holding project locks
     // for work that can no longer finish. Log it and exit at once: the shell restarts the helper,
     // whose leases reclaim a dead owner's locks and recover interrupted journals.
-    const fatal = (kind) => (e) => {
+    /** @param {string} kind */
+    const fatal = (kind) => (/** @type {unknown} */ e) => {
       try {
-        fs.writeSync(2, `backend: ${kind} ${(e && e.stack) || e}\n`)
+        fs.writeSync(2, `backend: ${kind} ${(e && /** @type {Error} */ (e).stack) || e}\n`)
       } finally {
         process.exit(1)
       }

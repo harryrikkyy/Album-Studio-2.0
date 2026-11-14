@@ -19,10 +19,18 @@ const crypto = require('crypto')
 const { cacheRoot, contentFileKey, contentKey, fileDigest, writeAtomic } = require('./cache')
 const { psdPixels, readPsdBuffer } = require('./color')
 
+/**
+ * @typedef {import('ag-psd').Psd} Psd
+ * @typedef {import('ag-psd').Layer} Layer
+ * @typedef {import('ag-psd').PixelData} PixelData
+ * @typedef {Frame & { node: Layer }} LayerFrame  a frame just read from the PSD; the cache keeps no `node`
+ */
+
 const SCHEMA = 6
 /** Above this, layer pixels aren't decoded: frames are drawn as rectangles. */
 const DECODE_BUDGET = 900 * 1024 * 1024
 
+/** @type {typeof import('ag-psd') | null} */
 let agpsd = null
 function getAgPsd() {
   if (agpsd) return agpsd
@@ -32,9 +40,9 @@ function getAgPsd() {
   agpsd.initializeCanvas((w, h) => ({
     width: w,
     height: h,
-    // @ts-expect-error ag-psd's types want a full 2D context; it calls only createImageData here.
     getContext: () => ({
-      createImageData: (a, b) => ({
+      // @ts-expect-error ag-psd's types want a full 2D context; it calls only createImageData here.
+      createImageData: (/** @type {number} */ a, /** @type {number} */ b) => ({
         width: a,
         height: b,
         data: new Uint8ClampedArray(a * b * 4),
@@ -46,8 +54,16 @@ function getAgPsd() {
 }
 
 const getSharp = () => require('../../../src/sharp_config').getSharp()
+/**
+ * @param {number} w
+ * @param {number} h
+ * @param {number} maxEdge
+ */
 const proofDims = (w, h, maxEdge) => require('../../../src/proof_renderer').proofDims(w, h, maxEdge)
 
+/**
+ * @param {string | undefined} name
+ */
 function frameOrient(name) {
   const n = String(name || '').toLowerCase()
   if (n.includes('toolkithframe')) return 'h'
@@ -55,6 +71,9 @@ function frameOrient(name) {
   return null
 }
 
+/**
+ * @param {Record<string, number | undefined>} c
+ */
 const hex = (c) =>
   '#' +
   [c.r, c.g, c.b]
@@ -65,7 +84,10 @@ const hex = (c) =>
     )
     .join('')
 
-/** A frame's stroke effect: the border templates draw over the photo clipped into the frame. */
+/**
+ * A frame's stroke effect: the border templates draw over the photo clipped into the frame.
+ * @param {import('ag-psd').LayerEffectsInfo | undefined} effects
+ */
 function frameStroke(effects) {
   if (!effects || effects.disabled) return null
   const s = (Array.isArray(effects.stroke) ? effects.stroke : [effects.stroke]).find(
@@ -80,7 +102,10 @@ function frameStroke(effects) {
   }
 }
 
-/** A layer's edges. A fill layer has no pixels of its own: its area is its mask's. */
+/**
+ * A layer's edges. A fill layer has no pixels of its own: its area is its mask's.
+ * @param {Layer} n
+ */
 function frameBox(n) {
   const box = { x: n.left || 0, y: n.top || 0, r: n.right || 0, b: n.bottom || 0 }
   if ((box.r - box.x <= 0 || box.b - box.y <= 0) && n.mask)
@@ -88,6 +113,13 @@ function frameBox(n) {
   return box
 }
 
+/**
+ * @param {Layer} n
+ * @param {'h' | 'v'} orient
+ * @param {{ x: number, y: number, r: number, b: number }} param2
+ * @param {number} z
+ * @param {boolean} hidden
+ */
 function frameRecord(n, orient, { x, y, r, b }, z, hidden) {
   const f = {
     name: n.name,
@@ -104,10 +136,14 @@ function frameRecord(n, orient, { x, y, r, b }, z, hidden) {
     mask: null,
   }
   Object.defineProperty(f, 'node', { value: n, enumerable: false })
-  return f
+  return /** @type {LayerFrame} */ (f)
 }
 
-/** Frames in drawing order (PSD storage order is bottom to top), each with its layer node. */
+/**
+ * Frames in drawing order (PSD storage order is bottom to top), each with its layer node.
+ * @param {Layer[] | undefined} nodes
+ * @param {LayerFrame[]} [out]
+ */
 function collectFrames(nodes, out = [], hiddenParent = false) {
   for (const n of nodes || []) {
     const hidden = hiddenParent || !!n.hidden
@@ -121,12 +157,23 @@ function collectFrames(nodes, out = [], hiddenParent = false) {
   return out
 }
 
+/**
+ * @param {PixelData | undefined} img
+ */
 const usableImage = (img) => !!(img && img.width && img.height)
+/**
+ * @param {import('ag-psd').LayerMaskData | undefined} m
+ */
 const activeMask = (m) => !!(m && !m.disabled && m.imageData && m.imageData.width)
 
-/** Writes the layer's alpha into `out`. Returns whether any of it was below 255. */
+/**
+ * Writes the layer's alpha into `out`. Returns whether any of it was below 255.
+ * @param {Uint8Array} out
+ * @param {Frame} f
+ * @param {Layer} n
+ */
 function applyPixelAlpha(out, f, n) {
-  const img = n.imageData
+  const img = /** @type {PixelData} */ (n.imageData)
   const lx = n.left || 0
   const ly = n.top || 0
   let shaped = false
@@ -144,10 +191,15 @@ function applyPixelAlpha(out, f, n) {
   return shaped
 }
 
-/** Multiplies the layer's mask into `out`. Returns whether any of it was below 255. */
+/**
+ * Multiplies the layer's mask into `out`. Returns whether any of it was below 255.
+ * @param {Uint8Array} out
+ * @param {Frame} f
+ * @param {Layer} n
+ */
 function applyMaskAlpha(out, f, n) {
-  const m = n.mask
-  const md = m.imageData
+  const m = /** @type {import('ag-psd').LayerMaskData} */ (n.mask)
+  const md = /** @type {PixelData} */ (m.imageData)
   const mx = (m.left || 0) + (m.positionRelativeToLayer ? n.left || 0 : 0)
   const my = (m.top || 0) + (m.positionRelativeToLayer ? n.top || 0 : 0)
   const def = typeof m.defaultColor === 'number' ? m.defaultColor : 0
@@ -167,7 +219,10 @@ function applyMaskAlpha(out, f, n) {
   return shaped
 }
 
-/** The frame's shape at full size, one byte per pixel; null when it is a plain rectangle. */
+/**
+ * The frame's shape at full size, one byte per pixel; null when it is a plain rectangle.
+ * @param {LayerFrame} f
+ */
 function shapeAlpha(f) {
   const n = f.node
   const out = new Uint8Array(f.w * f.h).fill(255)
@@ -176,7 +231,13 @@ function shapeAlpha(f) {
   return imageShaped || maskShaped ? out : null
 }
 
-/** Shrink a mask by `r` pixels from its edges (and from the edges of its box). */
+/**
+ * Shrink a mask by `r` pixels from its edges (and from the edges of its box).
+ * @param {Uint8Array<ArrayBuffer>} a
+ * @param {number} w
+ * @param {number} h
+ * @param {number} r
+ */
 function erode(a, w, h, r) {
   if (r < 1) return a
   const tmp = new Uint8Array(w * h)
@@ -201,6 +262,9 @@ function erode(a, w, h, r) {
 /**
  * The mask the photo in frame `f` is drawn through, at proof size, as a white PNG whose alpha is
  * the mask; null when the photo is drawn whole.
+ * @param {LayerFrame} f
+ * @param {number} scale
+ * @param {string} file
  */
 async function frameMask(f, scale, file) {
   const sharp = getSharp()
@@ -232,14 +296,24 @@ async function frameMask(f, scale, file) {
   return revealStroke ? 'stroke' : true
 }
 
-/** The collection's way of pairing photos with frames: by name, H frames and V frames apart. */
+/**
+ * The collection's way of pairing photos with frames: by name, H frames and V frames apart.
+ * @param {Frame[]} frames
+ * @param {'h' | 'v'} orient
+ */
 function framesByName(frames, orient) {
   return frames.filter((f) => f.orient === orient).sort((a, b) => String(a.name).localeCompare(String(b.name)))
 }
 
-/** Bytes a full decode would allocate: composite plus every layer's pixels. */
+/**
+ * Bytes a full decode would allocate: composite plus every layer's pixels.
+ * @param {Psd} outline
+ */
 function decodeEstimate(outline) {
   let bytes = (outline.width || 0) * (outline.height || 0) * 4
+  /**
+   * @param {Layer[] | undefined} nodes
+   */
   const walk = (nodes) => {
     for (const n of nodes || []) {
       if (n.children) {
@@ -258,13 +332,26 @@ function decodeEstimate(outline) {
   return bytes
 }
 
+/** @type {Map<string, Promise<TemplateArt>>} */
 const inflight = new Map()
 
-/** The cache entry when its files are intact and the source held still; otherwise null. */
+/**
+ * The cache entry when its files are intact and the source held still; otherwise null.
+ * @param {string} infoFile
+ * @param {string} dir
+ * @param {string} key
+ * @param {number} maxEdge
+ * @param {string} psdPath
+ * @param {string | undefined} sourceDigest
+ */
 async function cachedArt(infoFile, dir, key, maxEdge, psdPath, sourceDigest) {
   try {
+    /** @type {TemplateArt} */
     const cached = JSON.parse(await fs.promises.readFile(infoFile, 'utf8'))
-    const files = [cached.backdrop, ...cached.frames.map((f) => f.mask)].filter(Boolean)
+    const files = /** @type {string[]} */ ([cached.backdrop, ...cached.frames.map((f) => f.mask)].filter(Boolean))
+    /**
+     * @param {string} p
+     */
     const allowed = (p) =>
       p === path.join(dir, `backdrop-${maxEdge}.jpg`) ||
       (path.dirname(p) === dir && /^mask-[0-9]+-[0-9]+\.png$/.test(path.basename(p)))
@@ -285,6 +372,10 @@ async function cachedArt(infoFile, dir, key, maxEdge, psdPath, sourceDigest) {
   return null
 }
 
+/**
+ * @param {string} psdPath
+ * @param {string} key
+ */
 async function readTemplate(psdPath, key) {
   const buf = await readPsdBuffer(psdPath)
   const decodedDigest = crypto.createHash('sha256').update(buf).digest('hex')
@@ -298,6 +389,11 @@ async function readTemplate(psdPath, key) {
   return { buf, cmyk, metadata }
 }
 
+/**
+ * @param {typeof import('ag-psd')} ag
+ * @param {Buffer} metadata
+ * @param {boolean} cmyk
+ */
 function decodeLayers(ag, metadata, cmyk) {
   const outline = ag.readPsd(metadata, {
     skipLayerImageData: true,
@@ -317,6 +413,11 @@ function decodeLayers(ag, metadata, cmyk) {
   return { outline, psd, withPixels }
 }
 
+/**
+ * @param {boolean} cmyk
+ * @param {Psd} outline
+ * @param {Frame[]} frames
+ */
 function assertFramesSupported(cmyk, outline, frames) {
   if (cmyk && frames.length)
     throw new Error(
@@ -330,16 +431,30 @@ function assertFramesSupported(cmyk, outline, frames) {
     )
 }
 
+/**
+ * @param {LayerFrame[]} frames
+ * @param {boolean} withPixels
+ * @param {string} dir
+ * @param {number} maxEdge
+ * @param {number} scale
+ */
 async function writeFrameMasks(frames, withPixels, dir, maxEdge, scale) {
   for (const f of frames) {
     if (f.hidden) continue
     const file = path.join(dir, `mask-${maxEdge}-${f.z}.png`)
     const made = withPixels ? await frameMask(f, scale, file) : false
     if (made) f.mask = file
-    if (made === 'stroke') f.stroke.revealed = true
+    if (made === 'stroke') /** @type {NonNullable<Frame['stroke']>} */ (f.stroke).revealed = true
   }
 }
 
+/**
+ * @param {Awaited<ReturnType<typeof psdPixels>>} source
+ * @param {TemplateArt} art
+ * @param {string} dir
+ * @param {number} maxEdge
+ * @param {number} scale
+ */
 async function writeBackdrop(source, art, dir, maxEdge, scale) {
   const sharp = getSharp()
   try {
@@ -358,6 +473,13 @@ async function writeBackdrop(source, art, dir, maxEdge, scale) {
   }
 }
 
+/**
+ * @param {string} psdPath
+ * @param {string} key
+ * @param {string} dir
+ * @param {string} infoFile
+ * @param {number} maxEdge
+ */
 async function buildArt(psdPath, key, dir, infoFile, maxEdge) {
   const ag = getAgPsd()
   const { buf, cmyk, metadata } = await readTemplate(psdPath, key)
@@ -383,7 +505,10 @@ async function buildArt(psdPath, key, dir, infoFile, maxEdge) {
     throw new Error('The template changed while its backdrop was made. Retry from a stable source.')
   art.artifactDigests = Object.fromEntries(
     await Promise.all(
-      [art.backdrop, ...art.frames.map((f) => f.mask)].filter(Boolean).map(async (p) => [p, await fileDigest(p)]),
+      /** @type {string[]} */ ([art.backdrop, ...art.frames.map((f) => f.mask)].filter(Boolean)).map(async (p) => [
+        p,
+        await fileDigest(p),
+      ]),
     ),
   )
   await writeAtomic(infoFile, JSON.stringify(art))
@@ -409,7 +534,7 @@ async function templateArt(psdPath, maxEdge = 2400, { sourceDigest } = {}) {
   const key = sourceDigest ? contentKey(psdPath, sourceDigest) : await contentFileKey(psdPath)
   const dir = path.join(cacheRoot(), 'templates', key)
   const infoFile = path.join(dir, `art-${maxEdge}.json`)
-  if (inflight.has(infoFile)) return inflight.get(infoFile)
+  if (inflight.has(infoFile)) return /** @type {Promise<TemplateArt>} */ (inflight.get(infoFile))
   const job = (async () =>
     (await cachedArt(infoFile, dir, key, maxEdge, psdPath, sourceDigest)) ||
     buildArt(psdPath, key, dir, infoFile, maxEdge))()

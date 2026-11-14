@@ -36,12 +36,123 @@ const { withProjectOutputs } = require('./output_lock')
 const { preflightAlbum } = require('./preflight')
 const { printSettings, meetsPrintResolution } = require('./print_settings')
 
+/** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
+/** @typedef {import('../../contracts/types').Album} RenderAlbum */
+/** @typedef {import('../../contracts/types').Spread} RenderSpread */
+/** @typedef {import('../../contracts/types').RenderParams} RenderParams */
+/** @typedef {import('../../../src/shared/domain').ProjectData} ProjectData */
+/** @typedef {import('../../contracts/types').SavedAdjust} SavedAdjust */
+/** @typedef {import('./project_lock').HeldProjectLease} ProjectLease */
+/** @typedef {import('./sheets').RenderCache} RenderCache */
+/** @typedef {import('./sheets').SheetRecord} SheetRecord */
+/** @typedef {ReturnType<typeof printSettings>} PrintSettings */
+/** @typedef {NonNullable<Awaited<ReturnType<typeof fingerprintRenderFile>>>} RenderFile */
+/** @typedef {Awaited<ReturnType<typeof publishRender>>} RenderPublished */
+/** @typedef {Awaited<ReturnType<typeof reserveJob>> & { project: ProjectLease }} RenderLease */
+/** @typedef {Awaited<ReturnType<typeof createPrivateStage>>} PrivateStage */
+/** @typedef {Awaited<ReturnType<typeof spreadInputs>>} SpreadInputs */
+/** @typedef {{ file: string, digest: string, orient: 'h' | 'v', name: string, edit: object }} FrozenPhoto */
+/** @typedef {RenderSpread & { template: { file: string, name: string } }} RenderableSpread */
+/**
+ * An error raised after the render committed: it carries what was installed.
+ * @typedef {RecoverableError & {
+ *   cache?: RenderCache,
+ *   cacheRevision?: string,
+ *   sheetRecord?: { path?: string },
+ * }} CommittedRenderError
+ */
+/**
+ * One spread's working state: the stage and files appear as the spread is built.
+ * @typedef {{
+ *   s: RenderSpread,
+ *   name: string,
+ *   record: SheetRecord | null,
+ *   existingPath: string | null,
+ *   outPsd: string,
+ *   report: (state: string, extra?: object) => void,
+ *   t0: number,
+ *   sourceStage: string | null,
+ *   privateStage: PrivateStage | null,
+ *   privateFiles: Map<string, string>,
+ *   stagedPsd?: string,
+ *   preview?: string,
+ *   stagedProof?: string,
+ *   validateSnapshot?: () => Promise<void>,
+ * }} RenderWork
+ */
+/**
+ * @typedef {RenderWork & {
+ *   privateStage: PrivateStage,
+ *   sourceStage: string,
+ *   stagedPsd: string,
+ *   preview: string,
+ *   stagedProof: string,
+ * }} StagedWork
+ */
+/** @typedef {(event: string, data: object) => void} Emit */
+/**
+ * The saved project's workspace, with the edit maps this module reads given their real shapes.
+ * @typedef {Omit<ProjectData, 'imageAdjustments' | 'imagePlacements' | 'outputToken'> & {
+ *   imageAdjustments?: Record<string, SavedAdjust>,
+ *   imagePlacements?: Record<string, object>,
+ *   outputToken?: string | null,
+ * }} RenderWorkspace
+ */
+/**
+ * @typedef {{
+ *   n: number,
+ *   state: string,
+ *   reason?: string,
+ *   error?: string,
+ *   committed?: boolean,
+ *   ms?: number,
+ *   path?: string,
+ *   warnings?: string[],
+ * }} RenderResult
+ */
+/**
+ * @typedef {{
+ *   id: string,
+ *   total: number,
+ *   done: number,
+ *   skipped: number,
+ *   failed: number,
+ *   cancelled: boolean,
+ *   startedAt: number,
+ *   outputFolder: string,
+ *   results: RenderResult[],
+ *   finishingErrors: string[],
+ * }} RenderJob
+ */
+/**
+ * What a render job carries from spread to spread.
+ * @typedef {{
+ *   job: RenderJob,
+ *   album: RenderAlbum,
+ *   ws: RenderWorkspace,
+ *   projectText: string,
+ *   settings: PrintSettings,
+ *   lease: RenderLease,
+ *   force: boolean,
+ *   overwriteEdited: boolean,
+ *   emit: Emit,
+ *   paths: ReturnType<typeof cachePaths>,
+ *   proofDir: string,
+ *   pc: PhotoCraftSession | null,
+ *   cache: RenderCache,
+ *   cacheRevision: string | null,
+ * }} RenderRun
+ */
+
+/** @type {RenderJob | null} */
 let current = null // the running job
 
+/** @param {string} file */
 async function readProject(file) {
   return JSON.parse(await fs.promises.readFile(file, 'utf8'))
 }
 
+/** @param {string} outputFolder */
 function cachePaths(outputFolder) {
   const dir = path.join(outputFolder, '.album-studio')
   return {
@@ -56,10 +167,16 @@ function cachePaths(outputFolder) {
 /**
  * A cache entry: the spread's hash when its sheet was rendered, and the sheet file's size and time
  * then (`sheet`), which tells a sheet saved later from the editor. Older entries are the hash alone.
+ * @param {string | SheetRecord | null | undefined} e
  */
 const entryHash = (e) => (typeof e === 'string' ? e : e && e.hash)
 
-/** @returns {Promise<void>} */
+/**
+ * @param {string} src
+ * @param {string} dst
+ * @param {number} maxSide
+ * @returns {Promise<void>}
+ */
 function sipsResize(src, dst, maxSide) {
   return new Promise((resolve, reject) => {
     execFile(
@@ -74,10 +191,12 @@ function sipsResize(src, dst, maxSide) {
  * What a spread can't carry over, said plainly in the job's report. Template overrides, text,
  * shapes and colour adjustments all reach the sheet; a vignette shows in the preview only, as it
  * did with Photoshop.
+ * @param {Pick<RenderSpread, 'photoIds'>} spread
+ * @param {Pick<RenderWorkspace, 'imageAdjustments'>} ws
  */
 function unsupportedEdits(spread, ws) {
   const out = []
-  if (spread.photoIds.some((id) => ((ws.imageAdjustments || {})[id] || {}).vignette))
+  if (spread.photoIds.some((id) => /** @type {SavedAdjust} */ ((ws.imageAdjustments || {})[id] || {}).vignette))
     out.push('a vignette shows in the preview only, not in the sheet')
   return out
 }
@@ -93,12 +212,13 @@ function unsupportedEdits(spread, ws) {
 async function startRender(p, { emit }) {
   if (!p.album) throw new Error('missing `album`')
   const settings = printSettings(p)
-  const lease = await reserveJob('render', p.album)
+  const lease = /** @type {RenderLease} */ (await reserveJob('render', p.album))
   try {
+    /** @type {RenderAlbum} */
     let album = await migrateAlbum({ album: p.album }, { lease: lease.project })
     const projectText = await fs.promises.readFile(album.file, 'utf8')
     const data = JSON.parse(projectText)
-    album = await require('./album').openAlbum({ path: album.path }, { data })
+    album = /** @type {RenderAlbum} */ (await require('./album').openAlbum({ path: album.path }, { data }))
     await identifyJob(lease, album)
     const ws = data.workspace || data
     const outputFolder = ws.outputToken || path.join(album.path, 'exports')
@@ -128,13 +248,13 @@ async function startRender(p, { emit }) {
           emit,
         )
       } catch (e) {
-        error = e.message
+        error = /** @type {Error} */ (e).message
         job.failed = Math.max(1, job.failed)
       } finally {
         if (current === job) current = null
         try {
           await releaseJob(lease)
-        } catch (e) {
+        } catch (/** @type {any} */ e) {
           job.finishingErrors.push(`The render job finished, but its leases could not finish releasing: ${e.message}`)
         }
         const finishingError = job.finishingErrors.length ? job.finishingErrors.join(' ') : null
@@ -157,42 +277,67 @@ async function startRender(p, { emit }) {
       }
     })()
     return { jobId: job.id, total: job.total, outputFolder, album: album.path }
-  } catch (e) {
+  } catch (/** @type {any} */ e) {
     try {
       await releaseJob(lease)
     } catch (release) {
-      e.message += ` ${release.message}`
+      e.message += ` ${/** @type {Error} */ (release).message}`
     }
     throw e
   }
 }
 
+/**
+ * @param {RenderSpread} s
+ * @returns {asserts s is RenderableSpread}
+ */
 function assertRenderable(s) {
   if (!s.template || !s.template.file)
     throw new Error(s.template ? `the template ${s.template.name} isn't on disk` : 'the spread has no template')
   if (!s.photoIds.length) throw new Error('the spread has no photos')
 }
 
-/** Edited by hand in the editor: never replaced without being asked. */
+/**
+ * Edited by hand in the editor: never replaced without being asked.
+ * @param {SheetRecord | null} record
+ * @param {RenderFile | null} existingBefore
+ * @param {boolean} overwriteEdited
+ */
 const editedSheet = (record, existingBefore, overwriteEdited) =>
   !!existingBefore && !overwriteEdited && (!verifiedSheetRecord(record) || record.sheetDigest !== existingBefore.digest)
 
+/**
+ * @param {RenderRun} run
+ * @param {RenderWork} work
+ * @param {RenderFile | null} existingBefore
+ * @param {string} hash
+ */
 async function sheetIsCurrent(run, work, existingBefore, hash) {
   return (
     !run.force &&
     !!existingBefore &&
     entryHash(work.record) === hash &&
-    (await meetsPrintResolution(work.existingPath, run.settings, existingBefore.digest))
+    (await meetsPrintResolution(/** @type {string} */ (work.existingPath), run.settings, existingBefore.digest))
   )
 }
 
+/**
+ * @param {RenderRun} run
+ * @param {RenderWork} work
+ * @param {{ reason?: string }} [extra]
+ */
 function spreadSkipped(run, work, extra = {}) {
   run.job.skipped++
   work.report('skipped', extra)
   run.job.results.push({ n: work.s.n, state: 'skipped', ...extra })
 }
 
-/** Each photo, developed, adjusted and frozen in the spread's private stage. */
+/**
+ * Each photo, developed, adjusted and frozen in the spread's private stage.
+ * @param {RenderRun} run
+ * @param {StagedWork} work
+ * @param {SpreadInputs} inputValues
+ */
 async function freezePhotos(run, work, inputValues) {
   const { album, ws, paths } = run
   const { s, privateStage, privateFiles } = work
@@ -203,7 +348,9 @@ async function freezePhotos(run, work, inputValues) {
     if (!ph || !ph.original)
       throw new Error(`The original photo ${id} is missing; thumbnails cannot be rendered for print.`)
     const src = ph.original
-    const expectedSource = inputValues[2].find((v) => v[0] === id)[2]
+    const expectedSource = /** @type {[string, string, string]} */ (
+      /** @type {[string, string, string][]} */ (inputValues[2]).find((v) => v[0] === id)
+    )[2]
     const developed = await placeableEvidence(src, paths.raw)
     if (developed.sourceKey !== contentKey(src, expectedSource))
       throw new Error('The original changed before its render snapshot was made.')
@@ -223,6 +370,12 @@ async function freezePhotos(run, work, inputValues) {
   return photos
 }
 
+/**
+ * @param {RenderRun} run
+ * @param {StagedWork} work
+ * @param {string} template
+ * @param {FrozenPhoto[]} photos
+ */
 async function buildStagedSheet(run, work, template, photos) {
   const { job, ws, settings } = run
   const { s, report, stagedPsd, preview } = work
@@ -239,7 +392,12 @@ async function buildStagedSheet(run, work, template, photos) {
   })
 }
 
-/** What publication checks last: nothing changed under the sheet while it was built. */
+/**
+ * What publication checks last: nothing changed under the sheet while it was built.
+ * @param {RenderRun} run
+ * @param {StagedWork} work
+ * @param {string} hash
+ */
 function snapshotValidator(run, work, hash) {
   const { album, ws, projectText } = run
   const { s, privateStage, privateFiles, stagedPsd, sourceStage } = work
@@ -261,6 +419,12 @@ function snapshotValidator(run, work, hash) {
   }
 }
 
+/**
+ * @param {RenderRun} run
+ * @param {RenderWork} work
+ * @param {string} hash
+ * @param {{ info: import('./preflight').PreflightIssue[] }} preflight
+ */
 function cacheWithSheet(run, work, hash, preflight) {
   return {
     ...run.cache,
@@ -277,6 +441,10 @@ function cacheWithSheet(run, work, hash, preflight) {
   }
 }
 
+/**
+ * @param {CommittedRenderError} error
+ * @param {string} outPsd
+ */
 const committedWithoutHistory = (error, outPsd) =>
   !!error.renderCommitted &&
   !!error.cache &&
@@ -284,7 +452,14 @@ const committedWithoutHistory = (error, outPsd) =>
   !!error.sheetRecord &&
   error.sheetRecord.path === outPsd
 
-/** Publishes the sheet; an error after its commit counts as published, with a warning to review. */
+/**
+ * Publishes the sheet; an error after its commit counts as published, with a warning to review.
+ * @param {RenderRun} run
+ * @param {RenderWork} work
+ * @param {Omit<import('./render_transaction').RenderPublication, 'expectedProjectRevision'>} request
+ * @param {string[]} committedWarnings
+ * @returns {Promise<RenderPublished>}
+ */
 async function publishSheet(run, work, request, committedWarnings) {
   const { job, lease, projectText } = run
   try {
@@ -297,7 +472,7 @@ async function publishSheet(run, work, request, committedWarnings) {
         validateSnapshot: work.validateSnapshot,
       },
     )
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     if (!committedWithoutHistory(error, work.outPsd)) throw error
     committedWarnings.push(
       `The print sheet and ownership record were committed. Recovery history needs review: ${error.message}`,
@@ -309,6 +484,10 @@ async function publishSheet(run, work, request, committedWarnings) {
 /**
  * Proofs are derived. A failure after durable commit must report the saved sheet,
  * rather than claim that the render failed or that the old pair was restored.
+ * @param {RenderRun} run
+ * @param {StagedWork} work
+ * @param {SpreadInputs} inputValues
+ * @param {string[]} committedWarnings
  */
 async function refreshSheetProof(run, work, inputValues, committedWarnings) {
   const { album, ws, projectText, lease, proofDir, emit } = run
@@ -334,12 +513,16 @@ async function refreshSheetProof(run, work, inputValues, committedWarnings) {
   } catch (error) {
     committedWarnings.push(
       'The print sheet is saved, but its preview could not be refreshed: ' +
-        `${error.message} Refresh previews after resolving this problem.`,
+        `${/** @type {Error} */ (error).message} Refresh previews after resolving this problem.`,
     )
   }
 }
 
-/** A spread from its checks to its result. A spread with nothing to do returns early. */
+/**
+ * A spread from its checks to its result. A spread with nothing to do returns early.
+ * @param {RenderRun} run
+ * @param {RenderWork} work
+ */
 async function renderSheet(run, work) {
   const { job, album, ws, settings, lease, overwriteEdited, paths } = run
   const { s, name, record, existingPath, outPsd, report, t0, privateFiles } = work
@@ -368,11 +551,11 @@ async function renderSheet(run, work) {
   const stagedPsd = (work.stagedPsd = path.join(work.sourceStage, `${name}.${crypto.randomUUID()}.part.psd`))
   const preview = (work.preview = path.join(work.sourceStage, `${name}.${crypto.randomUUID()}.jpg`))
   work.stagedProof = `${stagedPsd}.proof.jpg`
-  const template = await privateStage.snapshot(s.template.file, inputValues[1])
-  privateFiles.set(template, inputValues[1])
+  const template = await privateStage.snapshot(s.template.file, /** @type {string} */ (inputValues[1]))
+  privateFiles.set(template, /** @type {string} */ (inputValues[1]))
   const warnings = unsupportedEdits(s, ws)
-  const photos = await freezePhotos(run, work, inputValues)
-  const built = await buildStagedSheet(run, work, template, photos)
+  const photos = await freezePhotos(run, /** @type {StagedWork} */ (work), inputValues)
+  const built = await buildStagedSheet(run, /** @type {StagedWork} */ (work), template, photos)
   if (built.warnings.length)
     throw new Error(`Sheet construction left edits or photos unapplied: ${built.warnings.join('; ')}`)
   const stagedDigest = await fileDigest(stagedPsd)
@@ -381,8 +564,9 @@ async function renderSheet(run, work) {
   const previewDigest = await fileDigest(preview)
   await privateStage.register(preview, { digest: previewDigest })
   privateFiles.set(preview, previewDigest)
-  work.validateSnapshot = snapshotValidator(run, work, hash)
+  work.validateSnapshot = snapshotValidator(run, /** @type {StagedWork} */ (work), hash)
   const cacheNext = cacheWithSheet(run, work, hash, preflight)
+  /** @type {string[]} */
   const committedWarnings = []
   const publication = await publishSheet(
     run,
@@ -401,7 +585,7 @@ async function renderSheet(run, work) {
   )
   run.cache = publication.cache
   run.cacheRevision = publication.cacheRevision
-  await refreshSheetProof(run, work, inputValues, committedWarnings)
+  await refreshSheetProof(run, /** @type {StagedWork} */ (work), inputValues, committedWarnings)
   job.done++
   const r = {
     n: s.n,
@@ -415,7 +599,12 @@ async function renderSheet(run, work) {
   report('done', { ms: r.ms, warnings: r.warnings })
 }
 
-/** Records a spread's failure; returns 'stop' when it was the job being cancelled. */
+/**
+ * Records a spread's failure; returns 'stop' when it was the job being cancelled.
+ * @param {RenderRun} run
+ * @param {RenderWork} work
+ * @param {RecoverableError} e
+ */
 async function spreadFailed(run, work, e) {
   const { job, pc } = run
   const { s, report } = work
@@ -436,19 +625,24 @@ async function spreadFailed(run, work, e) {
 /**
  * Retire the complete capability atomically. Digest-check followed by unlink
  * cannot protect a name replaced at the final boundary on this filesystem.
+ * @param {RenderRun} run
+ * @param {RenderWork} work
  */
 async function retireRenderStage(run, work) {
   if (!work.privateStage) return
   try {
     await work.privateStage.cleanup()
   } catch (error) {
-    run.job.finishingErrors.push(`Private render work needs review: ${error.message}`)
+    run.job.finishingErrors.push(`Private render work needs review: ${/** @type {Error} */ (error).message}`)
   }
 }
 
 /**
  * One spread. An error from the record or path lookups ends the job, so they stay outside the `try`.
  * The `return await`s keep `finally` from retiring the stage before the helper ends.
+ * @param {RenderRun} run
+ * @param {RenderSpread} s
+ * @param {number} i
  */
 async function renderSpread(run, s, i) {
   const { job, album, ws, emit } = run
@@ -456,6 +650,9 @@ async function renderSpread(run, s, i) {
   const record = await ownedSheetRecord(ws, album.path, s.id, run.cache)
   const existingPath = record && record.path
   const outPsd = canonicalSheetPath(job.outputFolder, s.id)
+  /**
+   * @param {string} state
+   */
   const report = (state, extra = {}) =>
     emit('render.progress', { jobId: job.id, index: i + 1, total: job.total, n: s.n, state, ...extra })
   const work = {
@@ -473,23 +670,40 @@ async function renderSpread(run, s, i) {
   try {
     return await renderSheet(run, work)
   } catch (e) {
-    return await spreadFailed(run, work, e)
+    return await spreadFailed(run, work, /** @type {RecoverableError} */ (e))
   } finally {
     await retireRenderStage(run, work)
   }
 }
 
+/**
+ * @param {{ pc: PhotoCraftSession | null, job: RenderJob }} param0
+ */
 async function closeRenderSession({ pc, job }) {
   if (!pc) return
   try {
     await pc.close()
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     job.finishingErrors.push(
       `The print-sheet processing finished, but PhotoCraft could not finish closing: ${error.message}`,
     )
   }
 }
 
+/**
+ * @param {RenderJob} job
+ * @param {{
+ *   album: RenderAlbum,
+ *   ws: RenderWorkspace,
+ *   projectText: string,
+ *   spreads: RenderSpread[],
+ *   settings: PrintSettings,
+ *   lease: RenderLease,
+ *   force: boolean,
+ *   overwriteEdited: boolean,
+ * }} param1
+ * @param {Emit} emit
+ */
 async function runJob(job, { album, ws, projectText, spreads, settings, lease, force, overwriteEdited }, emit) {
   await lease.project.assertOwned()
   const paths = cachePaths(job.outputFolder)
@@ -532,21 +746,23 @@ async function runJob(job, { album, ws, projectText, spreads, settings, lease, f
  * changed since), `stale` (it exists but its photos, template or edits changed), `missing` (no
  * sheet yet), or `blocked` (it can't render: no template or no photos, with the reason).
  * `edited`: the sheet was saved from the editor after it was rendered (renders keep it).
+ * @param {RenderParams} param0
  */
 async function renderPlan({ album: albumPath, ...p }) {
   if (!albumPath) throw new Error('missing `album`')
   return withProjectLease(
     albumPath,
-    async ({ lease }) =>
+    async (/** @type {{ lease: import('./project_lock').ProjectLease }} */ { lease }) =>
       withProjectOutputs(
         lease,
         async () => {
+          /** @type {RenderAlbum} */
           const album = await migrateAlbum({ album: albumPath }, { lease })
           const settings = printSettings(p)
           const data = await readProject(album.file)
           const ws = data.workspace || data
           const outputFolder = outputOf(ws, album.path)
-          await lease.outputNamespace.assertFor(outputFolder)
+          await /** @type {ProjectLease} */ (lease).outputNamespace.assertFor(outputFolder)
           const cache = await readRenderCache(outputFolder, { albumFile: album.file })
           const spreads = await Promise.all(
             album.spreads.map(async (s) => {

@@ -133,8 +133,9 @@ async function scanCollection(dir, dimensions) {
       collection: display,
       sourceRoot: dir,
       ...slotsFromName(name),
-      width: null,
-      height: null,
+      // Measured below when the caller asks for dimensions.
+      width: /** @type {number | null} */ (null),
+      height: /** @type {number | null} */ (null),
     }
   })
   // Hashing reads are bounded globally; do not enqueue thousands of full-file reads.

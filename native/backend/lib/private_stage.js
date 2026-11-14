@@ -10,19 +10,49 @@ const path = require('path')
 const crypto = require('crypto')
 const { fileDigest, snapshotFile } = require('./cache')
 const exclusive = require('./exclusive_rename')
-/** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
+/**
+ * @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError
+ * @typedef {{ maxHistoryBytes: number, maxHistoryStages: number, minFreeBytes: number }} StageLimits
+ * @typedef {Partial<StageLimits> & { historyParent?: string }} StageOptions
+ * @typedef {{ identity: fs.BigIntStats, digest: string, readOnly: boolean }} StageRecord
+ * @typedef {{ retainedPath: string | null, bytes: number | null, reason: string | null }} StageRetirement
+ * @typedef {RecoverableError & { retirement?: StageRetirement }} FailedWork
+ * @typedef {StageOptions & { onRetired?: (retirement: StageRetirement) => unknown }} FinishOptions
+ * @typedef {{ bytes: number, entries: number }} UsageState
+ * @typedef {{ unknown: string | null, edited: string, unreadable: string }} AuditReasons
+ * @typedef {{ path: string, transferred?: boolean, retirement?: StageRetirement,
+ *   assertFiles: () => Promise<void>,
+ *   transfer: () => Promise<string>,
+ *   reserveBytes: (bytes: number) => Promise<{ bytes: number, stages: number }>,
+ *   register: (file: string, options?: { digest?: string, readOnly?: boolean }) => Promise<string>,
+ *   forget: (file: string) => void,
+ *   snapshot: (file: string, digest: string) => Promise<string>,
+ *   cleanup: () => Promise<StageRetirement> }} PrivateStage
+ */
 const HISTORY = '.album-studio-stage-history'
 const DEFAULT_LIMITS = Object.freeze({
   maxHistoryBytes: 8 * 1024 ** 3,
   maxHistoryStages: 256,
   minFreeBytes: 256 * 1024 ** 2,
 })
+/**
+ * @param {fs.BigIntStats | null | undefined} a
+ * @param {fs.BigIntStats | null | undefined} b
+ */
 const sameNode = (a, b) => !!a && !!b && a.dev === b.dev && a.ino === b.ino
+/**
+ * @param {fs.BigIntStats | null | undefined} a
+ * @param {fs.BigIntStats | null | undefined} b
+ */
 const sameRevision = (a, b) =>
-  sameNode(a, b) && ['size', 'mtimeNs', 'ctimeNs', 'mode', 'nlink'].every((k) => a[k] === b[k])
+  sameNode(a, b) &&
+  /** @type {const} */ (['size', 'mtimeNs', 'ctimeNs', 'mode', 'nlink']).every(
+    (k) => /** @type {fs.BigIntStats} */ (a)[k] === /** @type {fs.BigIntStats} */ (b)[k],
+  )
+/** @param {string} file */
 const stat = (file) =>
   fs.promises.lstat(file, { bigint: true }).catch((error) => {
-    if (error.code === 'ENOENT') return null
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null
     throw error
   })
 // What cleanup reports about stage files, before and after the stage moves into history.
@@ -36,16 +66,28 @@ const CAPTURED_FILES = Object.freeze({
   edited: 'A captured private file was edited or replaced.',
   unreadable: 'A captured private file became unreadable or changed.',
 })
-/** @returns {RecoverableError} */
+/**
+ * @param {string} file
+ * @param {string} detail
+ * @param {string} [code]
+ * @returns {RecoverableError}
+ */
 function preserved(file, detail, code = 'PRIVATE_STAGE_PRESERVED') {
   return Object.assign(
     new Error(`${detail} Private work was preserved at ${file}. Inspect it before retrying; no history was pruned.`),
     /** @satisfies {Partial<RecoverableError>} */ ({ code, retainedPath: file }),
   )
 }
+/**
+ * @param {any} error Any thrown value; only objects carrying retained paths are rewritten.
+ * @param {string} from
+ * @param {string} to
+ * @param {Set<unknown>} [seen]
+ */
 function relocateEvidence(error, from, to, seen = new Set()) {
   if (!error || typeof error !== 'object' || seen.has(error)) return
   seen.add(error)
+  /** @param {unknown} file */
   const relocate = (file) =>
     typeof file === 'string' && (file === from || file.startsWith(`${from}${path.sep}`))
       ? to + file.slice(from.length)
@@ -56,13 +98,16 @@ function relocateEvidence(error, from, to, seen = new Set()) {
   relocateEvidence(error.cleanupError, from, to, seen)
   relocateEvidence(error.cause, from, to, seen)
 }
+/** @param {string} file */
 async function directory(file) {
   const info = await stat(file)
   if (!info?.isDirectory() || info.isSymbolicLink() || (await fs.promises.realpath(file)) !== file)
     throw preserved(file, 'The private work directory is missing, aliased or uncertain.')
   return info
 }
+/** @param {string} file */
 async function names(file) {
+  /** @type {string[]} */
   const found = [],
     dir = await fs.promises.opendir(file)
   for await (const entry of dir) {
@@ -71,6 +116,12 @@ async function names(file) {
   }
   return found.sort()
 }
+/**
+ * @param {string} folder
+ * @param {number} [depth]
+ * @param {UsageState} [state]
+ * @returns {Promise<UsageState>}
+ */
 async function usage(folder, depth = 0, state = { bytes: 0, entries: 0 }) {
   if (depth > 32)
     throw preserved(
@@ -95,6 +146,11 @@ async function usage(folder, depth = 0, state = { bytes: 0, entries: 0 }) {
     throw preserved(folder, 'Private history changed during inspection.', 'PRIVATE_STAGE_BUDGET')
   return state
 }
+/**
+ * @param {string} parent
+ * @param {StageLimits} limits
+ * @param {number} [requested]
+ */
 async function budget(parent, limits, requested = 0) {
   const history = path.join(parent, HISTORY),
     info = await stat(history)
@@ -116,11 +172,19 @@ async function budget(parent, limits, requested = 0) {
     )
   return { ...current, stages }
 }
+/**
+ * @param {string} parent
+ * @param {string} [prefix]
+ * @param {StageOptions} [options]
+ * @returns {Promise<PrivateStage>}
+ */
 async function createPrivateStage(parent, prefix = '.source-', options = {}) {
   if (typeof prefix !== 'string' || !prefix || path.basename(prefix) !== prefix)
     throw new Error('A private stage requires a simple filename prefix.')
+  /** @type {StageLimits} */
   const limits = { ...DEFAULT_LIMITS }
-  for (const key of Object.keys(limits)) if (options[key] !== undefined) limits[key] = options[key]
+  for (const key of /** @type {(keyof StageLimits)[]} */ (Object.keys(limits)))
+    if (options[key] !== undefined) limits[key] = /** @type {number} */ (options[key])
   for (const value of Object.values(limits))
     if (!Number.isSafeInteger(value) || value < 0)
       throw new Error('Private work budgets must be nonnegative safe byte/count limits.')
@@ -132,6 +196,7 @@ async function createPrivateStage(parent, prefix = '.source-', options = {}) {
   await budget(historyParent, limits)
   const folder = await fs.promises.mkdtemp(path.join(canonical, prefix)),
     identity = await directory(folder),
+    /** @type {Map<string, StageRecord>} */
     records = new Map()
   let finished = false
   const assertParents = async () => {
@@ -144,6 +209,12 @@ async function createPrivateStage(parent, prefix = '.source-', options = {}) {
   }
   // Checks each listed file against its creation record. Returns the reason for the last check
   // that failed, or `reason` unchanged; an unlisted name is a reason only where `unknown` says so.
+  /**
+   * @param {string} dir
+   * @param {string[]} entries
+   * @param {string | null} reason
+   * @param {AuditReasons} reasons
+   */
   const auditFiles = async (dir, entries, reason, { unknown, edited, unreadable }) => {
     for (const name of entries) {
       const record = records.get(name)
@@ -172,8 +243,8 @@ async function createPrivateStage(parent, prefix = '.source-', options = {}) {
       finished = true
       return { retainedPath: null, bytes: 0, reason: null }
     } catch (error) {
-      if (!['ENOTEMPTY', 'EEXIST'].includes(error.code))
-        throw preserved(folder, `Empty private stage removal failed: ${error.message}`)
+      if (!['ENOTEMPTY', 'EEXIST'].includes(/** @type {{ code: string }} */ (error).code))
+        throw preserved(folder, `Empty private stage removal failed: ${/** @type {Error} */ (error).message}`)
       return null
     }
   }
@@ -189,7 +260,7 @@ async function createPrivateStage(parent, prefix = '.source-', options = {}) {
     const retained = path.join(history, crypto.randomUUID())
     try {
       await exclusive.renameExclusive(folder, retained)
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       const original = await stat(folder),
         captured = await stat(retained)
       if (original || !sameNode(captured, identity)) {
@@ -203,6 +274,7 @@ async function createPrivateStage(parent, prefix = '.source-', options = {}) {
     }
     return { history, historyNode, retained }
   }
+  /** @type {PrivateStage} */
   const stage = {
     path: folder,
     async assertFiles() {
@@ -248,7 +320,7 @@ async function createPrivateStage(parent, prefix = '.source-', options = {}) {
         after = await stat(file)
       if (!sameRevision(before, after) || (digest && digest !== actual))
         throw preserved(folder, 'A generated private file changed before ownership was recorded.')
-      records.set(path.basename(file), { identity: after, digest: actual, readOnly })
+      records.set(path.basename(file), { identity: /** @type {fs.BigIntStats} */ (after), digest: actual, readOnly })
       return file
     },
     forget(file) {
@@ -310,8 +382,25 @@ async function createPrivateStage(parent, prefix = '.source-', options = {}) {
   return stage
 }
 /**
- * @param {RecoverableError & { retirement?: { retainedPath?: string } } | null} [failure]
- * @param {{ onRetired?: (retirement: { retainedPath: string }) => unknown }} [options]
+ * Given a failure it always throws that failure (with the retention evidence attached).
+ * @overload
+ * @param {PrivateStage} stage
+ * @param {FailedWork} failure
+ * @param {FinishOptions} [options]
+ * @returns {Promise<never>}
+ */
+/**
+ * @overload
+ * @param {PrivateStage} stage
+ * @param {FailedWork | null} [failure]
+ * @param {FinishOptions} [options]
+ * @returns {Promise<StageRetirement>}
+ */
+/**
+ * @param {PrivateStage} stage
+ * @param {FailedWork | null} [failure]
+ * @param {FinishOptions} [options]
+ * @returns {Promise<StageRetirement>}
  */
 async function finishPrivateStage(stage, failure = null, options) {
   let retirement
@@ -320,14 +409,18 @@ async function finishPrivateStage(stage, failure = null, options) {
     if (failure && retirement.retainedPath) {
       relocateEvidence(failure, stage.path, retirement.retainedPath)
       failure.retainedPaths = [
-        ...new Set([failure.retainedPath, ...(failure.retainedPaths || []), retirement.retainedPath].filter(Boolean)),
+        ...new Set(
+          /** @type {string[]} */ (
+            [failure.retainedPath, ...(failure.retainedPaths || []), retirement.retainedPath].filter(Boolean)
+          ),
+        ),
       ]
       failure.retainedPath = failure.retainedPath || retirement.retainedPath
       failure.retirement = retirement
       failure.message += ` Private work was retained at ${retirement.retainedPath}.`
     }
     if (options?.onRetired) await options.onRetired(retirement)
-  } catch (cleanup) {
+  } catch (/** @type {any} */ cleanup) {
     if (cleanup.retainedPath) relocateEvidence(failure, stage.path, cleanup.retainedPath)
     else if (retirement?.retainedPath) cleanup.retainedPath = retirement.retainedPath
     if (!failure) failure = cleanup
@@ -350,8 +443,16 @@ async function finishPrivateStage(stage, failure = null, options) {
     }
   }
   if (failure) throw failure
-  return retirement
+  return /** @type {StageRetirement} */ (retirement)
 }
+/**
+ * @template T
+ * @param {string} parent
+ * @param {string} prefix
+ * @param {(stage: PrivateStage) => Promise<T> | T} work
+ * @param {FinishOptions} [options]
+ * @returns {Promise<T>}
+ */
 async function withPrivateStage(parent, prefix, work, options) {
   const stage = await createPrivateStage(parent, prefix, options)
   let result, failure
@@ -360,12 +461,13 @@ async function withPrivateStage(parent, prefix, work, options) {
   } catch (error) {
     failure = error
   }
-  await finishPrivateStage(stage, failure, options)
-  return result
+  await finishPrivateStage(stage, /** @type {FailedWork | undefined} */ (failure), options)
+  return /** @type {T} */ (result)
 }
+/** @param {string} parent */
 async function privateStageUsage(parent) {
   const canonical = await fs.promises.realpath(parent).catch((error) => {
-    if (error.code === 'ENOENT') return path.resolve(parent)
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return path.resolve(parent)
     throw error
   })
   const historyPath = path.join(canonical, HISTORY),

@@ -57,11 +57,40 @@ const fbAuth = require('../../../src/firebase_auth')
 const licence = require('../../../src/license')
 const { apiKey, emailToUserKey, firestoreAuthHeaders, firestorePath } = require('../../../src/main/firestore_rest')
 
+/**
+ * @typedef {import('../../contracts/types').Account} Account  the account's standing, as account.status answers it
+ * @typedef {NonNullable<Account['reason']>} BlockReason
+ * @typedef {{ machineName?: string, message?: string }} BlockDetail
+ */
+/**
+ * A check's way to refuse, and the generation it began in: a later sign-out or cancel must void its result.
+ * @typedef {{ deny: (reason: BlockReason, extra?: BlockDetail) => Account, expectedGeneration: number }} Check
+ */
+/**
+ * A user's record as Firestore's REST API returns it; any part may be missing until recordProblem has passed it.
+ * @typedef {{ stringValue?: string, timestampValue?: string, booleanValue?: boolean }} FirestoreValue
+ * @typedef {{ updateTime?: string, fields?: Record<string, FirestoreValue | undefined> }} UserDoc
+ */
+/**
+ * The fields of a record recordProblem found no problem with: activated, with an expiry date.
+ * @typedef {Record<string, FirestoreValue | undefined> & { expiresOn: { timestampValue: string } }} ActiveFields
+ */
+/**
+ * One sign-in in the browser, from the first request until it is answered, cancelled or timed out.
+ * @typedef {{
+ *   url: string | null,
+ *   cancel: () => void,
+ *   done: ReturnType<typeof run> | null,
+ *   generation: number,
+ * }} SignInFlow
+ */
+
 const FIRESTORE = 'https://firestore.googleapis.com'
 const PORT = 9842 // the redirect address registered for the Google OAuth client
 const SIGN_IN_TIMEOUT_MS = 3 * 60 * 1000
 
 const deps = {
+  /** @type {typeof fetch} */
   fetch: (input, init) => fetch(input, init),
   now: () => Date.now(),
   // node-machine-id runs `ioreg` (in /usr/sbin) through the shell: make sure the system folders are
@@ -78,21 +107,39 @@ const deps = {
   signInTimeoutMs: SIGN_IN_TIMEOUT_MS,
 }
 
-/** Tests replace the network, the machine id, the browser and the port. */
+/**
+ * Tests replace the network, the machine id, the browser and the port.
+ * @param {Partial<typeof deps>} d
+ */
 function _setDeps(d) {
   Object.assign(deps, d)
 }
 
 const configured = () =>
   !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.FIREBASE_API_KEY)
+/** @returns {Account} */
 const signedOut = () => ({ state: 'signedOut', configured: configured() })
 // Keep the verified deadline internal, so the existing account response stays compatible.
 const allowedUntil = new WeakMap()
+/**
+ * @param {string} email
+ * @param {string | undefined} name
+ * @param {number} daysLeft
+ * @param {boolean} offline
+ * @param {number} [deadline]
+ */
 function allowed(email, name, daysLeft, offline, deadline) {
+  /** @type {Account} */
   const result = { state: 'allowed', email, name: name || '', daysLeft, offline: !!offline, configured: configured() }
   if (Number.isFinite(deadline)) allowedUntil.set(result, deadline)
   return result
 }
+/**
+ * @param {BlockReason} reason
+ * @param {string | undefined} email
+ * @param {BlockDetail} [extra]
+ * @returns {Account}
+ */
 const blocked = (reason, email, extra = {}) => ({
   state: 'blocked',
   reason,
@@ -104,12 +151,18 @@ const blocked = (reason, email, extra = {}) => ({
 /** Developers and tests may skip the check — never in the packaged app. */
 const bypass = () => process.env.ALBUM_STUDIO_ACCOUNT === 'skip' && !__dirname.includes('.app/Contents/')
 
+/** @type {Account | null} */
 let current = null
+/** @type {Promise<Account> | null} */
 let checking = null
+/** @type {SignInFlow | null} */
 let flow = null
 // Signing out or cancelling invalidates checks already waiting on the network. Their late
 // results must not recreate the session, saved licence or permission that the user removed.
 let generation = 0
+/**
+ * @param {number} expected
+ */
 function requireGeneration(expected) {
   if (generation !== expected) throw new Error('Sign-in cancelled.')
 }
@@ -123,7 +176,10 @@ function expireCurrent() {
   }
 }
 
-/** Whether the helper may answer `method` now. */
+/**
+ * Whether the helper may answer `method` now.
+ * @param {string} method
+ */
 function permits(method) {
   expireCurrent()
   return /^(account|system)\./.test(method) || current?.state === 'allowed' || bypass()
@@ -131,7 +187,10 @@ function permits(method) {
 
 // ── HTTP ────────────────────────────────────────────────────────────────────
 
-/** JSON from a response, or null when the request or the parse fails (offline, a proxy page). */
+/**
+ * JSON from a response, or null when the request or the parse fails (offline, a proxy page).
+ * @param {string} url
+ */
 async function responseJson(url, init = {}) {
   try {
     const r = await deps.fetch(url, { ...init, signal: AbortSignal.timeout(20_000) })
@@ -140,11 +199,22 @@ async function responseJson(url, init = {}) {
     return null
   }
 }
+/**
+ * @param {string} url
+ */
 async function json(url, init = {}) {
   return (await responseJson(url, init))?.body ?? null
 }
+/**
+ * @param {string} url
+ * @param {unknown} body
+ */
 const postJson = (url, body, headers = {}) =>
   json(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) })
+/**
+ * @param {string} url
+ * @param {Record<string, string>} params
+ */
 const postForm = (url, params) =>
   json(url, {
     method: 'POST',
@@ -169,7 +239,12 @@ const patchDoc = async (userKey, fields, mask, { updateTime, headers } = {}) =>
 
 // ── The subscription check ─────────────────────────────────────────────────
 
-/** Why this record can't open the app on this machine; null when it can. */
+/**
+ * Why this record can't open the app on this machine; null when it can.
+ * @param {UserDoc | null | undefined} doc
+ * @param {string} machine
+ * @returns {{ reason: BlockReason, extra?: BlockDetail } | null}
+ */
 function recordProblem(doc, machine) {
   const f = doc?.fields
   if (!f?.activated?.booleanValue || !f.expiresOn?.timestampValue) return { reason: 'not_activated' }
@@ -183,6 +258,11 @@ function recordProblem(doc, machine) {
 
 // Neither an HTTP error nor a lost/unconfirmed write is a successful binding. The
 // authoritative reread must still identify this device before saving offline access.
+/**
+ * @param {Awaited<ReturnType<typeof responseJson>>} written
+ * @param {UserDoc | null | undefined} confirmed
+ * @param {string} machine
+ */
 const confirmsMachine = (written, confirmed, machine) =>
   written?.ok &&
   written.body?.fields?.machineId?.stringValue === machine &&
@@ -190,6 +270,11 @@ const confirmsMachine = (written, confirmed, machine) =>
 
 /**
  * A machine is bound on first use. Returns the record as reread, or `denied` with the refusal.
+ * @param {string} userKey
+ * @param {UserDoc} doc
+ * @param {string} machine
+ * @param {{ Authorization?: string }} headers
+ * @param {Check} param4
  * @returns {Promise<{ doc?: any, denied?: ReturnType<typeof blocked> }>}
  */
 async function bindMachine(userKey, doc, machine, headers, { deny, expectedGeneration }) {
@@ -213,17 +298,22 @@ async function bindMachine(userKey, doc, machine, headers, { deny, expectedGener
   return { doc: confirmed }
 }
 
-/** The record decides: refused, or allowed with the licence saved for offline use. */
+/**
+ * The record decides: refused, or allowed with the licence saved for offline use.
+ * @param {UserDoc} doc
+ * @param {{ userKey: string, headers: { Authorization?: string }, machine: string, email: string }} param1
+ * @param {Check} check
+ */
 async function allowedOnline(doc, { userKey, headers, machine, email }, check) {
   const issue = recordProblem(doc, machine)
   if (issue) return check.deny(issue.reason, issue.extra)
   let record = doc
-  if (!doc.fields.machineId?.stringValue) {
+  if (!(/** @type {ActiveFields} */ (doc.fields).machineId?.stringValue)) {
     const bound = await bindMachine(userKey, doc, machine, headers, check)
     if (bound.denied) return bound.denied
     record = bound.doc
   }
-  const f = record.fields
+  const f = /** @type {ActiveFields} */ (record.fields)
   const expiresOn = f.expiresOn.timestampValue
   // A signed record carries the exact signed strings, which licenseFromRecord saves. An
   // unsigned record opens the app online only: saveLicense keeps no offline licence without
@@ -233,20 +323,32 @@ async function allowedOnline(doc, { userKey, headers, machine, email }, check) {
   return allowed(email, f.name?.stringValue, licence.getDaysRemaining(expiresOn), false, Date.parse(expiresOn))
 }
 
+/**
+ * @param {string} machine
+ * @param {string} email
+ * @param {Check} param2
+ */
 function allowedOffline(machine, email, { deny }) {
   const saved = licence.validateOfflineLicense(machine, email)
   // Match the existing offline policy, which requires at least one whole day remaining.
   const deadline = saved.allowed ? Date.parse(licence.loadLicense()?.expiresOn) - 24 * 3600 * 1000 : NaN
   if (saved.allowed && (!Number.isFinite(deadline) || deadline <= deps.now())) return deny('expired')
-  return saved.allowed ? allowed(saved.email, '', saved.daysLeft, true, deadline) : blocked(saved.reason, email)
+  return saved.allowed
+    ? allowed(saved.email, '', /** @type {number} */ (saved.daysLeft), true, deadline)
+    : blocked(/** @type {BlockReason} */ (saved.reason), email)
 }
 
 /**
  * Online first: the Firestore record decides (activated, not expired, this machine; a machine is
  * bound on first use) and the licence is saved for offline use. Only when the record can't be
  * reached does the saved licence decide. The same rules as the Electron app's verifyLicense.
+ * @param {string} email
  */
 async function verify(email, expectedGeneration = generation) {
+  /**
+   * @param {BlockReason} reason
+   * @param {BlockDetail} [extra]
+   */
   const deny = (reason, extra = {}) => {
     requireGeneration(expectedGeneration)
     licence.clearLicense()
@@ -274,11 +376,14 @@ async function verify(email, expectedGeneration = generation) {
     return await allowedOnline(doc, { userKey, headers, machine, email }, check)
   } catch (e) {
     if (generation !== expectedGeneration) return current || signedOut()
-    return blocked('error', email, { message: e.message })
+    return blocked('error', email, { message: /** @type {Error} */ (e).message })
   }
 }
 
-/** All account checks share one in-flight operation, including an explicit retry. */
+/**
+ * All account checks share one in-flight operation, including an explicit retry.
+ * @param {string | null | undefined} email
+ */
 function checkedStatus(email) {
   if (!checking) {
     const expectedGeneration = generation
@@ -329,8 +434,23 @@ const PAGE_STYLE =
   'body{margin:0;min-height:100vh;display:grid;place-items:center;background:#111;color:#eee;' +
   'font:15px/1.5 -apple-system,BlinkMacSystemFont,sans-serif}main{max-width:420px;padding:32px;' +
   'text-align:center}h1{font-size:20px;font-weight:600;margin:0 0 8px}p{margin:0;color:#aaa}'
+/**
+ * @param {unknown} s
+ */
 const escapeHtml = (s) =>
-  String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+  String(s).replace(
+    /[&<>"']/g,
+    (c) =>
+      /** @type {Record<string, string>} */ ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[
+        c
+      ],
+  )
+/**
+ * @param {http.ServerResponse} res
+ * @param {number} status
+ * @param {string} title
+ * @param {string} text
+ */
 function page(res, status, title, text) {
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
   res.end(
@@ -340,13 +460,19 @@ function page(res, status, title, text) {
   )
 }
 
-/** The answer from Google → a Firebase session, the user's record, and the subscription check. */
+/**
+ * The answer from Google → a Firebase session, the user's record, and the subscription check.
+ * @param {string} code
+ * @param {string} redirectUri
+ * @param {string} verifier
+ * @param {number} expectedGeneration
+ */
 async function complete(code, redirectUri, verifier, expectedGeneration) {
   const token = await postForm('https://oauth2.googleapis.com/token', {
     code,
     code_verifier: verifier,
-    client_id: process.env.GOOGLE_CLIENT_ID,
-    client_secret: process.env.GOOGLE_CLIENT_SECRET,
+    client_id: /** @type {string} */ (process.env.GOOGLE_CLIENT_ID), // signIn checked configured()
+    client_secret: /** @type {string} */ (process.env.GOOGLE_CLIENT_SECRET),
     redirect_uri: redirectUri,
     grant_type: 'authorization_code',
   })
@@ -376,6 +502,7 @@ async function complete(code, redirectUri, verifier, expectedGeneration) {
   const userKey = emailToUserKey(user.email)
   const existing = await json(FIRESTORE + firestorePath(`/users/${userKey}`), { headers: await firestoreAuthHeaders() })
   requireGeneration(expectedGeneration)
+  /** @type {Record<string, FirestoreValue>} */
   const fields = {
     email: { stringValue: user.email },
     name: { stringValue: user.name || '' },
@@ -415,7 +542,7 @@ async function signIn(_p = {}, { emit } = {}) {
         'Ask Creative Hubb for the settings file.',
     )
   }
-  /** @type {{ url: string | null, cancel: () => void, done: ReturnType<typeof run> | null, generation: number }} */
+  /** @type {SignInFlow} */
   const me = { url: null, cancel: () => {}, done: null, generation: ++generation }
   checking = null
   flow = me
@@ -426,6 +553,10 @@ async function signIn(_p = {}, { emit } = {}) {
   return me.done
 }
 
+/**
+ * @param {SignInFlow} me
+ * @param {((event: string, data: object) => void) | undefined} emit
+ */
 async function run(me, emit) {
   const state = crypto.randomBytes(16).toString('hex')
   // PKCE (RFC 7636): Google redeems the code only with this verifier, so another app on this Mac
@@ -471,6 +602,10 @@ async function run(me, emit) {
   const answer = new Promise((resolve, reject) => {
     let finished = false
     let processing = false
+    /**
+     * @param {Error | null} err
+     * @param {unknown} [value]
+     */
     const finish = (err, value) => {
       if (finished) return
       finished = true
@@ -535,8 +670,8 @@ async function run(me, emit) {
         page(res, 200, 'You’re signed in', 'Return to Album Studio. You can close this tab.')
         finish(null, result)
       } catch (e) {
-        page(res, 200, 'Sign-in didn’t finish', e.message)
-        finish(e)
+        page(res, 200, 'Sign-in didn’t finish', /** @type {Error} */ (e).message)
+        finish(/** @type {Error} */ (e))
       }
     })
   })
@@ -548,7 +683,7 @@ async function run(me, emit) {
     await Promise.race([deps.open(me.url), answer])
   } catch (e) {
     // Set synchronously by the answer's executor, before anything below can reject.
-    ;/** @type {(error: Error) => void} */ (finishFlow)(e)
+    ;/** @type {(error: Error) => void} */ (finishFlow)(/** @type {Error} */ (e))
     throw e
   }
   return answer

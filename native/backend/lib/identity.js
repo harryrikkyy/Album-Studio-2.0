@@ -6,12 +6,54 @@ const crypto = require('crypto')
 const path = require('path')
 const { fileURLToPath } = require('url')
 const { migrateProject, pageCount, validateIdentity } = require('./project_domain')
+/**
+ * @typedef {'photo' | 'template'} AssetKind
+ * @typedef {{ kind: string, path: string, canonicalPath?: string, aliases?: string[] }} IdentityRoot
+ * @typedef {{
+ *   kind: string,
+ *   rootId: string,
+ *   relativePath: string,
+ *   legacyId: string,
+ *   legacyAliases?: string[],
+ * }} IdentityAsset
+ * @typedef {{
+ *   version: number,
+ *   roots: Record<string, IdentityRoot>,
+ *   assets: Record<string, IdentityAsset>,
+ * }} IdentityRegistry
+ * @typedef {{
+ *   id: string,
+ *   folder?: string,
+ *   sourceRoot?: string,
+ *   thumb?: string,
+ *   file?: string,
+ *   legacyId?: string,
+ *   legacyAliases?: string[],
+ *   locatorAliases?: string[],
+ *   identityRootId?: string,
+ *   canonicalRoot?: string,
+ * }} AssetCandidate
+ * @typedef {Record<string, any>} ProjectRecord A saved project as parsed; project_domain validates its shape.
+ */
 
+/**
+ * @param {string} s
+ */
 const sanitize = (s) => s.replace(/[^a-zA-Z0-9]/g, '_')
+/**
+ * @param {unknown[]} parts
+ */
 const digest = (parts) => crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex')
+/**
+ * @param {ProjectRecord} data
+ */
 const workspaceOf = (data) => data.workspace || data
 const newSpreadId = () => 'spread_' + crypto.randomUUID()
 
+/**
+ * @param {ProjectRecord} data
+ * @returns {IdentityRegistry}
+ */
 function registryOf(data) {
   const ws = workspaceOf(data)
   if (!ws.identity) ws.identity = { version: 1, roots: {}, assets: {} }
@@ -21,6 +63,11 @@ function registryOf(data) {
   return r
 }
 
+/**
+ * @param {IdentityRegistry} registry
+ * @param {AssetKind} kind
+ * @param {string} folder
+ */
 function rootFor(registry, kind, folder) {
   const resolved = path.resolve(folder)
   const found = Object.entries(registry.roots).find(
@@ -32,11 +79,17 @@ function rootFor(registry, kind, folder) {
   return id
 }
 
-/** Registry-assigned legacy IDs remain stable; only genuinely new collisions get a suffix. */
+/**
+ * Registry-assigned legacy IDs remain stable; only genuinely new collisions get a suffix.
+ * @template {AssetCandidate} T
+ * @param {T[]} candidates
+ * @param {AssetKind} kind
+ * @param {IdentityRegistry} registry
+ */
 function assignAssetIds(candidates, kind, registry) {
   const located = candidates.map((candidate) => {
-    const root = candidate.folder || candidate.sourceRoot
-    const file = kind === 'photo' ? candidate.thumb : candidate.file
+    const root = /** @type {string} */ (candidate.folder || candidate.sourceRoot)
+    const file = /** @type {string} */ (kind === 'photo' ? candidate.thumb : candidate.file)
     const rootId = candidate.identityRootId || rootFor(registry, kind, candidate.canonicalRoot || root)
     if (!registry.roots[rootId] || registry.roots[rootId].kind !== kind)
       throw new Error('The source root identity could not be verified. Preserve the project before retrying.')
@@ -103,6 +156,9 @@ function assignAssetIds(candidates, kind, registry) {
     })
 }
 
+/**
+ * @param {unknown} url
+ */
 function fileFromUrl(url) {
   if (typeof url !== 'string' || !url.startsWith('file://')) return null
   try {
@@ -112,6 +168,13 @@ function fileFromUrl(url) {
   }
 }
 
+/**
+ * @template {AssetCandidate} T
+ * @param {T[]} candidates
+ * @param {AssetKind} kind
+ * @param {IdentityRegistry} registry
+ * @returns {{ byId: Map<string, T>, byLegacy: Map<string, T[]>, aliases: Map<string, [string, IdentityAsset][]> }}
+ */
 function referenceIndex(candidates, kind, registry) {
   const byId = new Map(),
     byLegacy = new Map(),
@@ -134,7 +197,14 @@ function referenceIndex(candidates, kind, registry) {
   return { byId, byLegacy, aliases }
 }
 
-/** An alias alone is evidence only when it selects exactly one asset. */
+/**
+ * An alias alone is evidence only when it selects exactly one asset.
+ * @param {{ id: string, url?: unknown, file?: unknown }} entry
+ * @template {AssetCandidate} T
+ * @param {T[]} candidates
+ * @param {AssetKind} kind
+ * @param {IdentityRegistry} registry
+ */
 function resolveReference(entry, candidates, kind, registry, index = referenceIndex(candidates, kind, registry)) {
   const direct = index.byId.get(entry.id)
   const record = registry.assets[entry.id]
@@ -146,7 +216,7 @@ function resolveReference(entry, candidates, kind, registry, index = referenceIn
   if (exact) {
     const located = matches.filter((a) =>
       [kind === 'photo' ? a.thumb : a.file, ...(a.locatorAliases || [])].some(
-        (file) => path.resolve(file) === path.resolve(exact),
+        (file) => path.resolve(/** @type {string} */ (file)) === path.resolve(exact),
       ),
     )
     if (located.length === 1) return { asset: located[0] }
@@ -171,6 +241,7 @@ function resolveReference(entry, candidates, kind, registry, index = referenceIn
 /**
  * Materialise stable IDs once, before operations can move or replace page positions.
  * @param {{ seed?: string }} [options]
+ * @param {ProjectRecord} data
  */
 function ensureSpreadIds(data, options = {}) {
   const { seed } = options
@@ -188,7 +259,13 @@ function ensureSpreadIds(data, options = {}) {
   }
 }
 
-/** Explicit relink preserves root identity; changing folder lists alone is never a relink. */
+/**
+ * Explicit relink preserves root identity; changing folder lists alone is never a relink.
+ * @param {ProjectRecord} data
+ * @param {AssetKind} kind
+ * @param {string} from
+ * @param {string} to
+ */
 function relinkRoot(data, kind, from, to) {
   const registry = registryOf(data)
   const root = Object.values(registry.roots).find((r) => r.kind === kind && path.resolve(r.path) === path.resolve(from))

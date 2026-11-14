@@ -9,6 +9,44 @@ const { isDeepStrictEqual } = require('util')
 const exclusiveRename = require('./exclusive_rename')
 /** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
 /** @typedef {NonNullable<Awaited<ReturnType<typeof fingerprint>>>} Fingerprint */
+/** @typedef {Awaited<ReturnType<typeof contextOf>>} DeliveryContext */
+/** @typedef {{ source: string, target: string }} DeliveryFile */
+/** @typedef {{ target: string, stamp: string, digest: string }} DeliveryRecord */
+/**
+ * @typedef {{
+ *   source: string,
+ *   target: string,
+ *   before: Fingerprint | null,
+ *   after: Fingerprint,
+ *   backup: string,
+ *   discard: string,
+ * }} DeliveryEntry
+ */
+/**
+ * @typedef {{
+ *   version: number,
+ *   root: string,
+ *   metadata: string,
+ *   stage: string,
+ *   albumFile: string,
+ *   phase: string,
+ *   entries: DeliveryEntry[],
+ * }} DeliveryJournal
+ */
+/** A delivered file as the export cache records it; the stamp and digest are filled in at publication. */
+/** @typedef {{ path: string, stamp?: string, digest?: string }} OwnedArtifact */
+/**
+ * The export ownership cache: each spread's JPEGs, the PDF and every file this album owns.
+ * @typedef {{
+ *   version?: number,
+ *   albumFile?: string,
+ *   spreads?: Record<string, { high?: OwnedArtifact, low?: OwnedArtifact }>,
+ *   pdf?: OwnedArtifact | null,
+ *   ownedFiles?: Record<string, string | { stamp: string, digest?: string }>,
+ *   ownedDigests?: Record<string, string>,
+ * }} ExportCache
+ */
+/** @typedef {typeof globalThis & { [localKey]?: Map<string, string> }} LockHost */
 
 const STAGE = /^delivery-[A-Za-z0-9-]{6,80}$/
 const HISTORY = 'delivery-history'
@@ -16,9 +54,16 @@ const JOURNAL = 'journal.json'
 const LOCK = '.delivery.lock'
 const RECLAIM = '.delivery.recovery.lock'
 const localKey = Symbol.for('album-studio.delivery-locks')
-const localLocks = globalThis[localKey] || (globalThis[localKey] = new Map())
+// Left as written: prettier would move the second cast from the assignment's target to the whole assignment.
+// prettier-ignore
+const localLocks =
+  /** @type {LockHost} */ (globalThis)[localKey] ||
+  (/** @type {LockHost} */ (globalThis)[localKey] = new Map())
 const unsupportedLinks = new Set(['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV', 'EMLINK'])
 
+/**
+ * @param {string} folder
+ */
 async function syncDirectory(folder) {
   let handle
   try {
@@ -27,17 +72,30 @@ async function syncDirectory(folder) {
   } catch (error) {
     // These filesystems offer no directory fsync. File contents are still flushed; this
     // best-effort fallback is not a claim of hardware power-loss durability on those drives.
-    if (!['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EISDIR'].includes(error.code)) throw error
+    if (
+      !['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EISDIR'].includes(
+        /** @type {{ code: string }} */ (error).code,
+      )
+    )
+      throw error
   } finally {
     if (handle) await handle.close()
   }
 }
 
+/**
+ * @param {fs.BigIntStats} a
+ * @param {fs.BigIntStats} b
+ */
 function sameIdentity(a, b) {
-  return ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'].every((key) => a[key] === b[key])
+  return /** @type {const} */ (['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs']).every((key) => a[key] === b[key])
 }
 
-/** Hash through a no-follow handle and reject files changing while they are read. */
+/**
+ * Hash through a no-follow handle and reject files changing while they are read.
+ * @param {string} file
+ * @param {{ digest: string, size: string, mode: number, atimeMs: number, mtimeMs: number }} [copyMetadata]
+ */
 async function fingerprint(file, flush = false, copyMetadata) {
   let handle
   try {
@@ -84,19 +142,30 @@ async function fingerprint(file, flush = false, copyMetadata) {
       atimeMs: Number(after.atimeNs) / 1e6,
     }
   } catch (error) {
-    if (error.code === 'ENOENT') return null
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null
     throw error
   } finally {
     if (handle) await handle.close()
   }
 }
 
+/**
+ * @param {Fingerprint | null | undefined} a
+ * @param {Fingerprint | null | undefined} b
+ */
 function matchesContent(a, b) {
   return !!a && !!b && a.digest === b.digest && a.size === b.size
 }
+/**
+ * @param {Fingerprint | null | undefined} a
+ * @param {Fingerprint | null | undefined} b
+ */
 function matches(a, b) {
-  return matchesContent(a, b) && a.stamp === b.stamp
+  return matchesContent(a, b) && /** @type {Fingerprint} */ (a).stamp === /** @type {Fingerprint} */ (b).stamp
 }
+/**
+ * @param {any} value
+ */
 function validFingerprint(value) {
   return (
     value &&
@@ -111,6 +180,9 @@ function validFingerprint(value) {
   )
 }
 
+/**
+ * @param {string} folder
+ */
 async function realDirectory(folder, create = false) {
   if (create)
     await fs.promises.mkdir(folder, { recursive: false }).catch((error) => {
@@ -123,6 +195,9 @@ async function realDirectory(folder, create = false) {
     )
 }
 
+/**
+ * @param {Record<string, string> | undefined} paths
+ */
 async function contextOf(paths) {
   if (
     !paths ||
@@ -133,6 +208,9 @@ async function contextOf(paths) {
     throw new Error('Delivery paths must be absolute.')
   const rawRoot = path.dirname(path.resolve(paths.sheets)),
     root = await fs.promises.realpath(rawRoot)
+  /**
+   * @param {string} file
+   */
   const translate = (file) => {
     const relative = path.relative(rawRoot, path.resolve(file))
     if (!relative || relative.startsWith(`..${path.sep}`) || relative === '..' || path.isAbsolute(relative))
@@ -159,6 +237,10 @@ async function contextOf(paths) {
   return { paths: canonical, root, rawRoot, metadata, translate }
 }
 
+/**
+ * @param {DeliveryContext} context
+ * @param {string} file
+ */
 function allowedTarget(context, file, cache = false) {
   if (cache) return file === context.paths.cache
   return (
@@ -168,6 +250,10 @@ function allowedTarget(context, file, cache = false) {
   )
 }
 
+/**
+ * @param {DeliveryContext} context
+ * @param {string} file
+ */
 async function checkTargetDirectory(context, file, create = false) {
   if (file === context.paths.cache) return realDirectory(context.metadata)
   const folder = path.dirname(file)
@@ -177,12 +263,15 @@ async function checkTargetDirectory(context, file, create = false) {
   } else await realDirectory(context.root)
 }
 
+/**
+ * @param {string} lockFile
+ */
 async function readOwner(lockFile) {
   let text
   try {
     text = await fs.promises.readFile(lockFile, 'utf8')
   } catch (error) {
-    if (error.code === 'ENOENT') return null
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null
     throw error
   }
   let owner
@@ -199,11 +288,16 @@ async function readOwner(lockFile) {
     try {
       process.kill(owner.pid, 0)
     } catch (error) {
-      if (error.code === 'ESRCH') alive = false
+      if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ESRCH') alive = false
     }
   return { ...owner, text, alive }
 }
 
+/**
+ * @param {DeliveryContext} context
+ * @template T
+ * @param {() => Promise<T>} work
+ */
 async function locked(context, work) {
   if (localLocks.has(context.metadata))
     throw new Error('Delivery publication or recovery is already in progress for this album.')
@@ -213,6 +307,7 @@ async function locked(context, work) {
   localLocks.set(context.metadata, token)
   let held = false,
     result,
+    /** @type {RecoverableError | undefined} */
     failure
   const createLock = async () => {
     const handle = await fs.promises.open(lockFile, 'wx', 0o600)
@@ -230,7 +325,7 @@ async function locked(context, work) {
     try {
       guard = await fs.promises.open(reclaimFile, 'wx', 0o600)
     } catch (error) {
-      if (error.code !== 'EEXIST') throw error
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error
       /** @type {RecoverableError} */
       const failure = new Error(
         'Delivery lock recovery is already in progress, or was interrupted. ' +
@@ -253,12 +348,12 @@ async function locked(context, work) {
       try {
         await createLock()
       } catch (error) {
-        if (error.code === 'EEXIST' && !held)
+        if (/** @type {NodeJS.ErrnoException} */ (error).code === 'EEXIST' && !held)
           throw new Error('Delivery publication or recovery is already in progress for this album.')
         throw error
       }
     } catch (error) {
-      failure = error
+      failure = /** @type {RecoverableError} */ (error)
     }
     try {
       await guard.close()
@@ -276,9 +371,9 @@ async function locked(context, work) {
       await syncDirectory(context.metadata)
     } catch (error) {
       if (failure) {
-        failure.message += ` Delivery recovery guard cleanup failed: ${error.message}`
+        failure.message += ` Delivery recovery guard cleanup failed: ${/** @type {Error} */ (error).message}`
         failure.recoveryLock = reclaimFile
-      } else failure = error
+      } else failure = /** @type {RecoverableError} */ (error)
     }
     if (failure) throw failure
   }
@@ -304,7 +399,7 @@ async function locked(context, work) {
       try {
         await createLock()
       } catch (error) {
-        if (error.code !== 'EEXIST' || held) throw error
+        if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST' || held) throw error
         const owner = await readOwner(lockFile)
         if (owner && owner.alive)
           throw new Error('Delivery publication or recovery is already in progress for this album.')
@@ -314,7 +409,7 @@ async function locked(context, work) {
     if (!held) throw new Error('Delivery lock changed during recovery; retry after the other process finishes.')
     result = await work()
   } catch (error) {
-    failure = error
+    failure = /** @type {RecoverableError} */ (error)
   }
   try {
     if (held) {
@@ -324,10 +419,12 @@ async function locked(context, work) {
       await syncDirectory(context.metadata)
     }
   } catch (error) {
-    if (failure) failure.message += ` Delivery lock cleanup failed: ${error.message}`
+    if (failure) failure.message += ` Delivery lock cleanup failed: ${/** @type {Error} */ (error).message}`
     else {
       failure = /** @type {RecoverableError} */ (
-        new Error(`Delivery finished, but lock cleanup failed: ${error.message}`, { cause: error })
+        new Error(`Delivery finished, but lock cleanup failed: ${/** @type {Error} */ (error).message}`, {
+          cause: error,
+        })
       )
       if (Array.isArray(result)) failure.deliveryCommitted = true
     }
@@ -338,6 +435,12 @@ async function locked(context, work) {
   return result
 }
 
+/**
+ * @param {string} stage
+ * @param {DeliveryJournal} journal
+ * @param {() => unknown} [isCancelled]
+ * @param {() => unknown} [validateSnapshot]
+ */
 async function saveJournal(stage, journal, initial = false, isCancelled, validateSnapshot) {
   const file = path.join(stage, JOURNAL),
     temporary = path.join(stage, `${JOURNAL}.new`)
@@ -365,7 +468,7 @@ async function saveJournal(stage, journal, initial = false, isCancelled, validat
     try {
       await fs.promises.link(temporary, file)
     } catch (error) {
-      if (!unsupportedLinks.has(error.code)) throw error
+      if (!unsupportedLinks.has(/** @type {{ code: string }} */ (error).code)) throw error
       await fs.promises.copyFile(temporary, file, fs.constants.COPYFILE_EXCL)
       const copied = await fs.promises.open(file, 'r')
       try {
@@ -379,6 +482,9 @@ async function saveJournal(stage, journal, initial = false, isCancelled, validat
   await syncDirectory(stage)
 }
 
+/**
+ * @param {string} file
+ */
 async function readJournalFile(file) {
   const state = await fs.promises.lstat(file)
   if (!state.isFile() || state.isSymbolicLink())
@@ -396,12 +502,16 @@ async function readJournalFile(file) {
   }
 }
 
+/**
+ * @param {string} file
+ * @param {DeliveryJournal} journal
+ */
 async function checkTemporaryJournal(file, journal) {
   let candidate
   try {
     candidate = await readJournalFile(file)
   } catch (error) {
-    if (error.code === 'ENOENT') return
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return
     throw error
   }
   if (
@@ -417,6 +527,10 @@ async function checkTemporaryJournal(file, journal) {
     throw new Error(`Unexpected recovery journal copy ${file}; it was preserved.`)
 }
 
+/**
+ * @param {string} stage
+ * @param {RecoverableError} error
+ */
 function recoveryError(stage, error) {
   const recoveryStage = error.recoveryStage || stage
   /** @type {RecoverableError} */
@@ -433,6 +547,9 @@ function recoveryError(stage, error) {
 }
 
 // A plain stage-local source name that cannot alias the journal, a backup or a discard.
+/**
+ * @param {unknown} source
+ */
 const plainSource = (source) =>
   typeof source === 'string' &&
   !source.includes('\\') &&
@@ -441,6 +558,12 @@ const plainSource = (source) =>
   !['.', '..', JOURNAL, `${JOURNAL}.new`].includes(source) &&
   !source.startsWith('backup-') &&
   !source.startsWith('discard-')
+/**
+ * @param {DeliveryContext} context
+ * @param {any} entry
+ * @param {number} i
+ * @param {boolean} cache
+ */
 function validEntry(context, entry, i, cache) {
   return (
     !!entry &&
@@ -455,6 +578,12 @@ function validEntry(context, entry, i, cache) {
   )
 }
 
+/**
+ * @param {DeliveryContext} context
+ * @param {string} stage
+ * @param {any} journal
+ * @param {string | undefined} albumFile
+ */
 function validateJournal(context, stage, journal, albumFile) {
   if (
     !journal ||
@@ -482,7 +611,12 @@ function validateJournal(context, stage, journal, albumFile) {
   }
 }
 
-/** Install without replacing a file which appeared after the ownership check. */
+/**
+ * Install without replacing a file which appeared after the ownership check.
+ * @param {string} source
+ * @param {string} target
+ * @param {Fingerprint} expected
+ */
 async function installExclusive(source, target, expected) {
   if (!matches(await fingerprint(source, true), expected)) throw new Error(`Delivery recovery copy ${source} changed.`)
   // Public files are independently editable. A hard link would let an ordinary later
@@ -494,6 +628,11 @@ async function installExclusive(source, target, expected) {
   await syncDirectory(path.dirname(target))
 }
 
+/**
+ * @param {string} source
+ * @param {string} target
+ * @param {Fingerprint | null} captured
+ */
 async function returnCapturedEdit(source, target, captured) {
   // The atomic capture can win a race with an external edit. Return that exact edited
   // version to its name if it is still vacant, while retaining the recovery copy.
@@ -505,6 +644,11 @@ async function returnCapturedEdit(source, target, captured) {
   }
 }
 
+/**
+ * @param {DeliveryContext} context
+ * @param {string} stage
+ * @param {DeliveryJournal} journal
+ */
 async function inspectEntries(context, stage, journal) {
   const inspected = []
   for (const entry of journal.entries) {
@@ -535,6 +679,10 @@ async function inspectEntries(context, stage, journal) {
   return inspected
 }
 
+/**
+ * @param {string} stage
+ * @param {DeliveryJournal} journal
+ */
 async function validateStage(stage, journal) {
   if (!isDeepStrictEqual(await readJournalFile(path.join(stage, JOURNAL)), journal))
     throw new Error(`Edited delivery journal in ${stage}; it was preserved.`)
@@ -545,11 +693,11 @@ async function validateStage(stage, journal) {
     throw new Error(`Unexpected files in ${stage}; the delivery journal and backups were preserved.`)
   await checkTemporaryJournal(path.join(stage, `${JOURNAL}.new`), journal)
   for (const entry of journal.entries) {
-    for (const [name, expected] of [
+    for (const [name, expected] of /** @type {[string, Fingerprint | null][]} */ ([
       [entry.source, entry.after],
       [entry.backup, entry.before],
       [entry.discard, entry.after],
-    ]) {
+    ])) {
       const actual = await fingerprint(path.join(stage, name))
       if (actual && !(name === entry.discard ? matchesContent(actual, expected) : matches(actual, expected)))
         throw new Error(
@@ -561,6 +709,11 @@ async function validateStage(stage, journal) {
     throw new Error(`Delivery recovery files in ${stage} changed during validation; they were preserved.`)
 }
 
+/**
+ * @param {DeliveryContext} context
+ * @param {string} stage
+ * @param {DeliveryJournal} journal
+ */
 async function cleanup(context, stage, journal) {
   // Retire the entire stage intact. A customer can still have a backup open for editing;
   // checksum-then-unlink cannot safely destroy that mutable recovery data. History grows
@@ -578,10 +731,13 @@ async function cleanup(context, stage, journal) {
     await syncDirectory(context.metadata)
     await syncDirectory(historyRoot)
     await validateStage(history, journal)
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     // A timed-out helper may already have completed its syscall. Locate the retained
     // directory rather than reporting a journal at its now-vacant original path.
     if (!retired) {
+      /**
+       * @param {string} file
+       */
       const exists = (file) =>
         fs.promises.lstat(file).then(
           () => true,
@@ -602,6 +758,11 @@ async function cleanup(context, stage, journal) {
   return history
 }
 
+/**
+ * @param {DeliveryContext} context
+ * @param {string} stage
+ * @param {string | undefined} albumFile
+ */
 async function recoverStage(context, stage, albumFile) {
   let journal,
     validated = false
@@ -641,12 +802,16 @@ async function recoverStage(context, stage, albumFile) {
     const history = await cleanup(context, stage, journal)
     return { state: journal.phase === 'committed' ? 'committed' : 'restored', history }
   } catch (error) {
-    const failure = recoveryError(stage, error)
+    const failure = recoveryError(stage, /** @type {RecoverableError} */ (error))
     if (validated && journal.phase === 'committed') failure.deliveryCommitted = true
     throw failure
   }
 }
 
+/**
+ * @param {DeliveryContext} context
+ * @param {string | undefined} albumFile
+ */
 async function recoverUnlocked(context, albumFile) {
   const recovered = [],
     orphanStages = []
@@ -668,14 +833,22 @@ async function recoverUnlocked(context, albumFile) {
   return { recovered, orphanStages }
 }
 
-/** @param {{ albumFile?: string }} [options] */
+/**
+ * @param {{ albumFile?: string }} [options]
+ * @param {Record<string, string>} paths
+ */
 async function recoverDeliveries(paths, options = {}) {
   const { albumFile } = options
   const context = await contextOf(paths)
   return locked(context, () => recoverUnlocked(context, albumFile))
 }
 
-/** Cache readiness: new records verify content, while legacy records retain stamp policy. */
+/**
+ * Cache readiness: new records verify content, while legacy records retain stamp policy.
+ * @param {unknown} file
+ * @param {unknown} stamp
+ * @param {unknown} digest
+ */
 async function verifyOwnedArtifact(file, stamp, digest) {
   if (
     typeof file !== 'string' ||
@@ -695,7 +868,11 @@ async function verifyOwnedArtifact(file, stamp, digest) {
   }
 }
 
+/**
+ * @param {ExportCache} cache
+ */
 function ownedFiles(cache) {
+  /** @type {Map<string, { stamp?: string, digest?: string, path?: string }>} */
   const owned = new Map()
   for (const [file, value] of Object.entries(cache.ownedFiles || {}))
     owned.set(
@@ -703,12 +880,15 @@ function ownedFiles(cache) {
       typeof value === 'string' ? { stamp: value, digest: cache.ownedDigests && cache.ownedDigests[file] } : value,
     )
   for (const entry of Object.values(cache.spreads || {}))
-    for (const key of ['high', 'low'])
+    for (const key of /** @type {const} */ (['high', 'low']))
       if (entry[key]) owned.set(entry[key].path, { ...owned.get(entry[key].path), ...entry[key] })
   if (cache.pdf) owned.set(cache.pdf.path, { ...owned.get(cache.pdf.path), ...cache.pdf })
   return owned
 }
 
+/**
+ * @param {(() => unknown) | undefined} isCancelled
+ */
 function cancelled(isCancelled) {
   if (isCancelled && isCancelled())
     throw Object.assign(
@@ -721,6 +901,12 @@ function cancelled(isCancelled) {
 
 // Every file to publish, checked and fingerprinted: a private source, an allowed and new target,
 // and a current target this album owns.
+/**
+ * @param {DeliveryContext} context
+ * @param {string} stage
+ * @param {DeliveryFile[]} files
+ * @param {ReturnType<typeof ownedFiles>} owned
+ */
 async function collectDeliveryEntries(context, stage, files, owned) {
   const entries = [],
     sources = new Set(),
@@ -760,6 +946,11 @@ async function collectDeliveryEntries(context, stage, files, owned) {
   return entries
 }
 // The export cache on disk must be the caller's, unchanged. Returns its fingerprint.
+/**
+ * @param {DeliveryContext} context
+ * @param {ExportCache} cache
+ * @param {DeliveryEntry[]} entries
+ */
 async function checkCurrentCache(context, cache, entries) {
   const beforeCache = await fingerprint(context.paths.cache, true)
   if (!beforeCache && entries.some((entry) => entry.before))
@@ -779,6 +970,13 @@ async function checkCurrentCache(context, cache, entries) {
   return beforeCache
 }
 // The caller's next cache, with each published file's staged stamp and digest filled in.
+/**
+ * @param {ExportCache} cache
+ * @param {(records: DeliveryRecord[]) => any} makeCache
+ * @param {DeliveryRecord[]} records
+ * @param {string} albumFile
+ * @param {DeliveryContext} context
+ */
 async function buildNextCache(cache, makeCache, records, albumFile, context) {
   let next = await makeCache(records)
   if (Buffer.isBuffer(next) || typeof next === 'string') next = JSON.parse(next.toString())
@@ -810,6 +1008,11 @@ async function buildNextCache(cache, makeCache, records, albumFile, context) {
   return next
 }
 // Writes the next cache into a stage that holds only the files to publish. Returns its path.
+/**
+ * @param {string} stage
+ * @param {unknown} next
+ * @param {DeliveryFile[]} files
+ */
 async function writeNextCache(stage, next, files) {
   const allowed = new Set(files.map((item) => path.basename(item.source)))
   if ((await fs.promises.readdir(stage)).some((name) => !allowed.has(name)))
@@ -829,6 +1032,9 @@ async function writeNextCache(stage, next, files) {
 }
 // Cache building is allowed to be asynchronous. Recheck every old target before the
 // journal and first exposure, then check each one again at its own capture boundary.
+/**
+ * @param {DeliveryEntry[]} entries
+ */
 async function recheckTargets(entries) {
   for (const entry of entries) {
     const actual = await fingerprint(entry.target)
@@ -837,6 +1043,14 @@ async function recheckTargets(entries) {
   }
 }
 // Captures each current target into the stage and installs its staged file, then records the commit.
+/**
+ * @param {DeliveryContext} context
+ * @param {string} stage
+ * @param {DeliveryEntry[]} entries
+ * @param {DeliveryJournal} journal
+ * @param {(() => unknown) | undefined} isCancelled
+ * @param {(() => unknown) | undefined} validateSnapshot
+ */
 async function installDelivery(context, stage, entries, journal, isCancelled, validateSnapshot) {
   for (const entry of entries) {
     cancelled(isCancelled)
@@ -869,6 +1083,9 @@ async function installDelivery(context, stage, entries, journal, isCancelled, va
 
 /**
  * makeCache(records) builds the next cache from staged stamps, before exposing any file.
+ * @param {DeliveryFile[]} files
+ * @param {ExportCache} cache
+ * @param {string} suppliedStage
  * @param {{
  *   paths?: Record<string, string>,
  *   makeCache?: (records: Array<{ target: string, stamp: string, digest: string }>) => any,
@@ -933,19 +1150,22 @@ async function publishDelivery(files, cache, suppliedStage, options = {}) {
     try {
       await saveJournal(stage, journal, true)
     } catch (error) {
-      throw recoveryError(stage, error)
+      throw recoveryError(stage, /** @type {RecoverableError} */ (error))
     }
     try {
       await installDelivery(context, stage, entries, journal, isCancelled, validateSnapshot)
     } catch (error) {
       try {
-        if ((await recoverStage(context, stage, albumFile)).state === 'committed') error.deliveryCommitted = true
+        if ((await recoverStage(context, stage, albumFile)).state === 'committed')
+          /** @type {RecoverableError} */ (error).deliveryCommitted = true
       } catch (recovery) {
         const failure = recoveryError(
-          recovery.recoveryStage || stage,
-          new Error(`${error.message} ${recovery.message}`, { cause: error }),
+          /** @type {RecoverableError} */ (recovery).recoveryStage || stage,
+          new Error(`${/** @type {Error} */ (error).message} ${/** @type {RecoverableError} */ (recovery).message}`, {
+            cause: error,
+          }),
         )
-        if (recovery.deliveryCommitted) failure.deliveryCommitted = true
+        if (/** @type {RecoverableError} */ (recovery).deliveryCommitted) failure.deliveryCommitted = true
         throw failure
       }
       throw error
@@ -954,7 +1174,7 @@ async function publishDelivery(files, cache, suppliedStage, options = {}) {
     try {
       await cleanup(context, stage, journal)
     } catch (error) {
-      const failure = recoveryError(stage, error)
+      const failure = recoveryError(stage, /** @type {RecoverableError} */ (error))
       failure.deliveryCommitted = true
       throw failure
     }

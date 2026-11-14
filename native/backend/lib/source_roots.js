@@ -4,18 +4,39 @@
 const fs = require('fs')
 const path = require('path')
 const { rootFor } = require('./identity')
+/**
+ * @typedef {import('./identity').AssetKind} AssetKind
+ * @typedef {import('./identity').AssetCandidate} AssetCandidate
+ * @typedef {import('./identity').IdentityRoot} IdentityRoot
+ * @typedef {import('./identity').IdentityRegistry} IdentityRegistry
+ * @typedef {[id: string, root: IdentityRoot]} SavedRoot
+ * @typedef {{ id: string, real: string, aliases: string[] }} ChosenRoot
+ */
 
+/**
+ * @param {string} folder
+ */
 async function canonical(folder) {
   try {
     return await fs.promises.realpath(folder)
   } catch (error) {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+    if (
+      /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT' ||
+      /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOTDIR'
+    )
+      return null
     throw error
   }
 }
-/** Each physical folder behind the candidates, with the chosen folders that lead to it, as first seen. */
+/**
+ * Each physical folder behind the candidates, with the chosen folders that lead to it, as first seen.
+ * @param {AssetCandidate[]} candidates
+ * @returns {Promise<Map<string, string[]>>}
+ */
 async function realFolders(candidates) {
-  const logicalRoots = [...new Set(candidates.map((a) => path.resolve(a.folder || a.sourceRoot)))],
+  const logicalRoots = [
+      ...new Set(candidates.map((a) => path.resolve(/** @type {string} */ (a.folder || a.sourceRoot)))),
+    ],
     groups = new Map()
   for (const folder of logicalRoots) {
     const real = await canonical(folder)
@@ -25,7 +46,12 @@ async function realFolders(candidates) {
   }
   return groups
 }
-/** The saved roots of this kind, by the physical folder each one is in. */
+/**
+ * The saved roots of this kind, by the physical folder each one is in.
+ * @param {IdentityRegistry} registry
+ * @param {AssetKind} kind
+ * @returns {Promise<Map<string, SavedRoot[]>>}
+ */
 async function savedRoots(registry, kind) {
   const saved = new Map()
   for (const [id, root] of Object.entries(registry.roots)) {
@@ -37,14 +63,29 @@ async function savedRoots(registry, kind) {
   }
   return saved
 }
-/** The root a chosen folder belongs to, new if nothing is saved there; null when the choice is the user's. */
+/**
+ * The root a chosen folder belongs to, new if nothing is saved there; null when the choice is the user's.
+ * @param {string} folder
+ * @param {SavedRoot[]} saved
+ * @param {IdentityRegistry} registry
+ * @param {AssetKind} kind
+ * @param {string} real
+ */
 function rootOf(folder, saved, registry, kind, real) {
   const exact = saved.filter(([, root]) => path.resolve(root.path) === folder || (root.aliases || []).includes(folder))
   if (exact.length === 1) return exact[0][0]
   if (!exact.length && saved.length === 1) return saved[0][0]
   return saved.length ? null : rootFor(registry, kind, real)
 }
-/** Settles one physical folder: fills `chosen`, saves its aliases, and returns the conflict if it has one. */
+/**
+ * Settles one physical folder: fills `chosen`, saves its aliases, and returns the conflict if it has one.
+ * @param {string} real
+ * @param {string[]} folders
+ * @param {SavedRoot[]} saved
+ * @param {IdentityRegistry} registry
+ * @param {AssetKind} kind
+ * @param {Map<string, ChosenRoot>} chosen
+ */
 function chooseRoots(real, folders, saved, registry, kind, chosen) {
   const selected = new Set()
   let undecided = false
@@ -74,12 +115,19 @@ function chooseRoots(real, folders, saved, registry, kind, chosen) {
     field: 'sourceRoots',
   }
 }
-/** The candidate with its root and every path its file may be under; nothing if its folder wasn't settled. */
+/**
+ * The candidate with its root and every path its file may be under; nothing if its folder wasn't settled.
+ * @template {AssetCandidate} T
+ * @param {T} a
+ * @param {AssetKind} kind
+ * @param {Map<string, ChosenRoot>} chosen
+ * @param {IdentityRegistry} registry
+ */
 function located(a, kind, chosen, registry) {
-  const logical = path.resolve(a.folder || a.sourceRoot),
+  const logical = path.resolve(/** @type {string} */ (a.folder || a.sourceRoot)),
     root = chosen.get(logical)
   if (!root) return []
-  const file = kind === 'photo' ? a.thumb : a.file,
+  const file = /** @type {string} */ (kind === 'photo' ? a.thumb : a.file),
     relative = path.relative(logical, path.resolve(file)),
     folders = [...root.aliases, ...(registry.roots[root.id].aliases || [])]
   return [
@@ -93,6 +141,12 @@ function located(a, kind, chosen, registry) {
     },
   ]
 }
+/**
+ * @template {AssetCandidate} T
+ * @param {T[]} candidates
+ * @param {AssetKind} kind
+ * @param {IdentityRegistry} registry
+ */
 async function prepareSourceAliases(candidates, kind, registry) {
   const groups = await realFolders(candidates),
     savedByCanonical = await savedRoots(registry, kind),

@@ -31,14 +31,136 @@ const { preflightAlbum } = require('./preflight')
 const { printSettings, psdDimensions, validateSheetPrint } = require('./print_settings')
 const { publishDelivery, recoverDeliveries, verifyOwnedArtifact } = require('./delivery_transaction')
 
+/** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
+/** @typedef {import('../../contracts/types').ExportParams} ExportParams */
+/** @typedef {import('../../contracts/types').Album} DeliverAlbum */
+/**
+ * @typedef {import('./project_lock').HeldProjectLease} ProjectLease
+ */
+/** @typedef {ReturnType<typeof printSettings> & { highQuality: number, lowQuality: number }} DeliverSettings */
+/** @typedef {ReturnType<typeof deliverPaths>} DeliverPaths */
+/** @typedef {Awaited<ReturnType<typeof createPrivateStage>>} PrivateStage */
+/** @typedef {(event: string, data: unknown) => void} Emit */
+/** @typedef {Awaited<ReturnType<typeof reserveJob>> & { project: ProjectLease }} ExportLease */
+/** @typedef {Awaited<ReturnType<typeof prepareExport>>} PreparedExport */
+/** @typedef {import('./delivery_transaction').DeliveryFile} DeliveryFile */
+/**
+ * @typedef {{
+ *   n: number,
+ *   state: 'skipped' | 'prepared' | 'done',
+ *   ms?: number,
+ *   width?: number,
+ *   height?: number,
+ * }} ExportResult
+ */
+/** @typedef {{ jpegs: boolean, pdf: boolean }} ExportWant */
+/**
+ * What `startExport` hands the run: the prepared plan plus the choices made for it.
+ * @typedef {PreparedExport & {
+ *   p: ExportParams,
+ *   spreads: PlanSpread[],
+ *   want: ExportWant,
+ *   s: DeliverSettings,
+ *   paths: DeliverPaths,
+ *   missingSheets: number[],
+ *   lease: ExportLease,
+ * }} RunPrepared
+ */
+/**
+ * @typedef {{
+ *   job: ExportJob,
+ *   prepared: RunPrepared,
+ *   emit: Emit,
+ *   next: ExportCache,
+ *   results: ExportResult[],
+ *   files: DeliveryFile[],
+ *   review: Map<string, string | undefined>,
+ *   pdfResult: { path: string, pages: number, bytes: number } | { error: string } | null,
+ *   stage: string | null,
+ *   stageCapability: PrivateStage | null,
+ *   transactionOwnsStage: boolean,
+ *   error: string | null,
+ * }} ExportRun
+ */
+/** @typedef {ExportRun & { stage: string, stageCapability: PrivateStage }} OpenExportRun */
+/** @typedef {{ file: string, quality: number }} EncodeTarget */
+/** @typedef {{ expectedDigest: string, spec: Parameters<typeof validateSheetPrint>[2], n: number }} SheetGuard */
+/** @typedef {{ path: string, stamp?: string, digest?: string }} CachedFile */
+/**
+ * @typedef {{
+ *   n: number,
+ *   key: string,
+ *   hash: string,
+ *   psd: string,
+ *   at?: string,
+ *   width?: number,
+ *   height?: number,
+ *   high: CachedFile,
+ *   low: CachedFile,
+ * }} ExportCacheEntry
+ */
+/**
+ * @typedef {{
+ *   version?: number,
+ *   albumFile?: string,
+ *   spreads: Record<string, ExportCacheEntry>,
+ *   ownedFiles?: Record<string, string | undefined>,
+ *   pdf?: { path: string },
+ * }} ExportCache
+ */
+/**
+ * One spread of an export plan.
+ * @typedef {{
+ *   n: number,
+ *   id: string,
+ *   psd: string | null,
+ *   stamp: string,
+ *   state: 'ready' | 'todo' | 'stale' | 'nosheet' | 'blocked',
+ *   reason?: string,
+ *   hash?: string,
+ *   sheetDigest?: string,
+ *   key?: string,
+ *   high?: string,
+ *   low?: string,
+ * }} PlanSpread
+ */
+/**
+ * A spread whose sheet exists and verified: every field below is set unless its state is `nosheet` or `blocked`.
+ * @typedef {PlanSpread & {
+ *   psd: string,
+ *   hash: string,
+ *   key: string,
+ *   sheetDigest: string,
+ *   high: string,
+ *   low: string,
+ * }} SheetedSpread
+ */
+/**
+ * @typedef {{
+ *   id: string,
+ *   total: number,
+ *   done: number,
+ *   skipped: number,
+ *   failed: number,
+ *   cancelled: boolean,
+ *   startedAt: number,
+ *   finishingErrors: string[],
+ * }} ExportJob
+ */
+
 const EXPORT_VERSION = 'export-3-frozen-and-scans'
 const DEFAULTS = { heightInches: 12, ppi: 300, highQuality: 97, lowQuality: 25 }
 
 const getSharp = () => require('../../../src/sharp_config').getSharp()
 
+/** @type {ExportJob | null} */
 let current = null
 
-/** Where everything goes, for an album whose sheets are in `outputFolder`. */
+/**
+ * Where everything goes, for an album whose sheets are in `outputFolder`.
+ * @param {{ name: string }} album
+ * @param {string} outputFolder
+ */
 function deliverPaths(album, outputFolder) {
   const parent = path.dirname(outputFolder)
   return {
@@ -50,9 +172,10 @@ function deliverPaths(album, outputFolder) {
   }
 }
 
+/** @param {ExportParams} p */
 function settingsOf(p) {
   const s = { ...DEFAULTS, ...printSettings(p, 'print') }
-  for (const k of ['highQuality', 'lowQuality'])
+  for (const k of /** @type {const} */ (['highQuality', 'lowQuality']))
     if (p[k] !== undefined) {
       if (typeof p[k] !== 'number' || !Number.isFinite(p[k]) || p[k] <= 0 || p[k] > 100)
         throw new Error('JPEG quality must be a finite positive number up to 100.')
@@ -64,24 +187,32 @@ function settingsOf(p) {
 /**
  * The sheet's flattened pixels: the composite stored in the PSD, or, when it has none, the
  * engine's own export of it.
+ * @param {string} psdPath
+ * @param {Parameters<typeof psdPixels>[1]} [options]
  * @returns {Promise<{
  *   input: Buffer | string,
- *   raw?: { width: number, height: number, channels: 4 },
+ *   raw?: { width: number, height: number, channels: 1 | 2 | 3 | 4 },
  *   width: number,
  *   height: number,
- *   cleanup?: () => Promise<void>,
+ *   cleanup?: () => Promise<unknown>,
  * }>}
  */
 async function sheetPixels(psdPath, options) {
   return psdPixels(psdPath, options)
 }
 
-/** Write the print and/or review JPEGs of one sheet. */
+/**
+ * Write the print and/or review JPEGs of one sheet.
+ * @param {string} psdPath
+ * @param {EncodeTarget[]} targets
+ * @param {DeliverSettings} s
+ * @param {SheetGuard} [guard]
+ */
 async function exportSheet(psdPath, targets, s, guard) {
   const sharp = getSharp()
   const buffer = guard ? await readVerifiedBuffer(psdPath, guard.expectedDigest, MAX_PSD_SOURCE_BYTES) : undefined
   const px = await sheetPixels(psdPath, buffer ? { buffer } : undefined)
-  let result, failure
+  let result, /** @type {RecoverableError | undefined} */ failure
   try {
     if (guard) validateSheetPrint(px, s, guard.spec, guard.n)
     const height = s.size === 'print' ? Math.round(s.heightInches * s.ppi) : px.height
@@ -96,7 +227,7 @@ async function exportSheet(psdPath, targets, s, guard) {
     // Wait for every encoder before the caller may retire or hand off its stage.
     const encoded = await Promise.allSettled(
       targets.map(async (t) =>
-        withPrivateStage(path.dirname(t.file), '.jpeg-encode-', async (stage) => {
+        withPrivateStage(path.dirname(t.file), '.jpeg-encode-', async (/** @type {PrivateStage} */ stage) => {
           const tmp = path.join(stage.path, 'encoded.jpg')
           await stage.reserveBytes(pixels.data.length)
           await sharp(pixels.data, {
@@ -126,11 +257,11 @@ async function exportSheet(psdPath, targets, s, guard) {
     }
     result = { width, height }
   } catch (error) {
-    failure = error
+    failure = /** @type {RecoverableError} */ (error)
   }
   try {
     if (px.cleanup) await px.cleanup()
-  } catch (cleanup) {
+  } catch (/** @type {any} */ cleanup) {
     if (failure) {
       failure.cleanupError = cleanup
       failure.message += ` Colour decoder cleanup also failed: ${cleanup.message}`
@@ -143,21 +274,31 @@ async function exportSheet(psdPath, targets, s, guard) {
 /**
  * What an export would do, per spread: `ready` (its JPEGs are made from the current sheet),
  * `todo` (to make), `stale` (the sheet changed since its JPEGs were made), or `nosheet`.
+ * @param {ExportParams} param0
  */
 async function exportPlan({ album: albumPath, ...p }) {
   if (!albumPath) throw new Error('missing `album`')
   return withProjectLease(
     albumPath,
-    async ({ lease }) =>
-      withProjectOutputs(lease, async () => (await prepareExport({ album: albumPath, ...p }, lease)).plan, {
-        kind: 'export-plan',
-        delivery: true,
-      }),
+    async (/** @type {{ lease: import('./project_lock').ProjectLease }} */ { lease }) =>
+      withProjectOutputs(
+        lease,
+        async () => (await prepareExport({ album: albumPath, ...p }, /** @type {ProjectLease} */ (lease))).plan,
+        {
+          kind: 'export-plan',
+          delivery: true,
+        },
+      ),
     { kind: 'export-plan' },
   )
 }
 
+/**
+ * @param {ExportParams} p
+ * @param {ProjectLease} lease
+ */
 async function prepareExport(p, lease) {
+  /** @type {DeliverAlbum} */
   const album = await migrateAlbum({ album: p.album }, { lease })
   const projectText = await fs.promises.readFile(album.file, 'utf8')
   const data = JSON.parse(projectText),
@@ -178,6 +319,7 @@ async function prepareExport(p, lease) {
     old.version === 2 && old.albumFile === album.file ? old : { version: 2, albumFile: album.file, spreads: {} }
   const rendered = await readRenderCache(paths.sheets, { albumFile: album.file })
   const expectedInputs = new Map()
+  /** @type {PlanSpread[]} */
   const spreads = await Promise.all(
     album.spreads.map(async (sp) => {
       const name = outputName(sp.n)
@@ -199,11 +341,11 @@ async function prepareExport(p, lease) {
             `Spread ${sp.n} has changed or its sheet has no verified content history. ` +
             'Render this spread before delivery; preserve any manual edits first.',
         }
-      const sheetDigest = await fileDigest(psd)
+      const sheetDigest = await fileDigest(/** @type {string} */ (psd))
       let dimensions
       try {
-        dimensions = await psdDimensions(psd, sheetDigest)
-      } catch (error) {
+        dimensions = await psdDimensions(/** @type {string} */ (psd), sheetDigest)
+      } catch (/** @type {any} */ error) {
         return {
           ...base,
           hash,
@@ -214,7 +356,7 @@ async function prepareExport(p, lease) {
       try {
         validateSheetPrint(dimensions, s, ws.printSpec, sp.n)
       } catch (error) {
-        return { ...base, hash, state: 'blocked', reason: error.message }
+        return { ...base, hash, state: 'blocked', reason: /** @type {Error} */ (error).message }
       }
       const key = exportKey(sheetDigest, s)
       const high = path.join(paths.high, `${name}.jpg`),
@@ -260,6 +402,10 @@ async function prepareExport(p, lease) {
   }
 }
 
+/**
+ * @param {string} stamp
+ * @param {DeliverSettings} s
+ */
 function exportKey(stamp, s) {
   return crypto
     .createHash('sha1')
@@ -268,6 +414,9 @@ function exportKey(stamp, s) {
     .slice(0, 16)
 }
 
+/**
+ * @param {string} file
+ */
 async function readJson(file) {
   try {
     return JSON.parse(await fs.promises.readFile(file, 'utf8'))
@@ -282,10 +431,11 @@ async function readJson(file) {
  * `pdf`: the client PDF from the review JPEGs.
  * @param {{ album: string, spreads?: number[]|null, jpegs?: boolean, pdf?: boolean,
  *   force?: boolean, size?: 'print'|'original', heightInches?: number, ppi?: number }} p
+ * @param {{ emit: Emit }} param1
  */
 async function startExport(p, { emit }) {
   if (!p.album) throw new Error('missing `album`')
-  const lease = await reserveJob('export', p.album)
+  const lease = /** @type {ExportLease} */ (await reserveJob('export', p.album))
   try {
     const want = { jpegs: p.jpegs !== false, pdf: p.pdf !== false }
     if (!want.jpegs && !want.pdf) throw new Error('Choose at least one kind of file to export.')
@@ -319,27 +469,38 @@ async function startExport(p, { emit }) {
     // runExport catches failures and releases the lease before its completion event.
     void runExport(job, { ...prepared, p, spreads, want, s, paths, missingSheets, lease }, emit)
     return { jobId: job.id, total: job.total, paths, missingSheets }
-  } catch (e) {
+  } catch (/** @type {any} */ e) {
     try {
       await releaseJob(lease)
     } catch (release) {
-      e.message += ` ${release.message}`
+      e.message += ` ${/** @type {Error} */ (release).message}`
     }
     throw e
   }
 }
 
+/**
+ * @param {Pick<PreparedExport, 'album' | 'ws' | 'projectText'>} param0
+ * @param {PlanSpread[]} required
+ */
 async function assertSnapshot({ album, ws, projectText }, required) {
   if ((await fs.promises.readFile(album.file, 'utf8')) !== projectText)
     throw new Error('The album changed during export. Export again from the current revision.')
   for (const sp of required) {
     const model = album.spreads.find((item) => item.id === sp.id)
-    if (!model || (await spreadHash(model, album, ws)) !== sp.hash || (await fileDigest(sp.psd)) !== sp.sheetDigest) {
+    if (
+      !model ||
+      (await spreadHash(model, album, ws)) !== sp.hash ||
+      (await fileDigest(/** @type {string} */ (sp.psd))) !== sp.sheetDigest
+    ) {
       throw new Error(`Spread ${sp.n} or its source files changed during export. Render or export again.`)
     }
   }
 }
 
+/**
+ * @param {ExportRun} run
+ */
 async function openExportStage(run) {
   const folder = path.join(run.prepared.paths.sheets, '.album-studio')
   await fs.promises.mkdir(folder, { recursive: true })
@@ -347,12 +508,20 @@ async function openExportStage(run) {
   run.stage = run.stageCapability.path
 }
 
-/** Prepare one sheet's JPEGs in the stage, or skip a sheet that's already exported. */
+/**
+ * Prepare one sheet's JPEGs in the stage, or skip a sheet that's already exported.
+ * @param {OpenExportRun} run
+ * @param {PlanSpread} sp
+ * @param {number} i
+ */
 async function exportSpread(run, sp, i) {
   const { job, prepared, emit, next, results, files, review, stage, stageCapability } = run
   const { p, s } = prepared
-  const { n, id, psd, key, hash } = sp
+  const { n, id, psd, key, hash } = /** @type {SheetedSpread} */ (sp)
   const name = outputName(n)
+  /**
+   * @param {string} state
+   */
   const report = (state, extra = {}) =>
     emit('export.progress', { jobId: job.id, index: i + 1, total: job.total, n, state, ...extra })
   const t0 = Date.now()
@@ -367,12 +536,23 @@ async function exportSpread(run, sp, i) {
     { file: path.join(stage, `${name}-high.jpg`), quality: s.highQuality },
     { file: path.join(stage, `${name}-low.jpg`), quality: s.lowQuality },
   ]
-  const size = await withPrivateStage(path.dirname(stage), '.delivery-sources-', async (sourceStage) => {
-    const frozen = await sourceStage.snapshot(psd, sp.sheetDigest)
-    return exportSheet(frozen, targets, s, { expectedDigest: sp.sheetDigest, spec: prepared.ws.printSpec, n })
-  })
+  const size = await withPrivateStage(
+    path.dirname(stage),
+    '.delivery-sources-',
+    async (/** @type {PrivateStage} */ sourceStage) => {
+      const frozen = await sourceStage.snapshot(psd, /** @type {string} */ (sp.sheetDigest))
+      return exportSheet(frozen, targets, s, {
+        expectedDigest: /** @type {string} */ (sp.sheetDigest),
+        spec: prepared.ws.printSpec,
+        n,
+      })
+    },
+  )
   for (const target of targets) await stageCapability.register(target.file)
-  files.push({ source: targets[0].file, target: sp.high }, { source: targets[1].file, target: sp.low })
+  files.push(
+    { source: targets[0].file, target: /** @type {string} */ (sp.high) },
+    { source: targets[1].file, target: /** @type {string} */ (sp.low) },
+  )
   review.set(id, targets[1].file)
   next.spreads[id] = {
     n,
@@ -381,13 +561,16 @@ async function exportSpread(run, sp, i) {
     psd,
     at: new Date().toISOString(),
     ...size,
-    high: { path: sp.high },
-    low: { path: sp.low },
+    high: { path: /** @type {string} */ (sp.high) },
+    low: { path: /** @type {string} */ (sp.low) },
   }
   results.push({ n, state: 'prepared', ms: Date.now() - t0, ...size })
   report('prepared')
 }
 
+/**
+ * @param {OpenExportRun} run
+ */
 async function exportSpreads(run) {
   const { job, prepared } = run
   const { spreads } = prepared
@@ -397,6 +580,9 @@ async function exportSpreads(run) {
   }
 }
 
+/**
+ * @param {OpenExportRun} run
+ */
 async function writeReviewPdf(run) {
   const { job, prepared, emit, files, review, stage, stageCapability } = run
   const { plan, s, paths } = prepared
@@ -412,12 +598,18 @@ async function writeReviewPdf(run) {
     pages: pages.length,
   })
   const source = path.join(stage, 'review.pdf')
-  await writeJpegPdf(source, pages, { title: path.basename(paths.pdf, '.pdf') })
+  await writeJpegPdf(source, /** @type {{ path: string, ppi: number }[]} */ (pages), {
+    title: path.basename(paths.pdf, '.pdf'),
+  })
   await stageCapability.register(source)
   files.push({ source, target: paths.pdf })
   run.pdfResult = { path: paths.pdf, pages: pages.length, bytes: (await fs.promises.stat(source)).size }
 }
 
+/**
+ * @param {ExportCache} cache
+ * @param {PlanSpread[]} required
+ */
 async function assertReadyUnchanged(cache, required) {
   for (const sp of required.filter((sp) => sp.state === 'ready')) {
     const e = cache.spreads[sp.id]
@@ -429,25 +621,37 @@ async function assertReadyUnchanged(cache, required) {
   }
 }
 
-/** Drop entries for other spreads whose files this export is about to overwrite. */
+/**
+ * Drop entries for other spreads whose files this export is about to overwrite.
+ * @param {{ prepared: RunPrepared, files: DeliveryFile[], results: ExportResult[], next: ExportCache }} param0
+ */
 function retireReplacedEntries({ prepared, files, results, next }) {
   const written = new Set(files.map((item) => item.target))
   const generated = new Set(
     results
       .filter((item) => item.state === 'prepared')
-      .map((item) => prepared.plan.spreads.find((sp) => sp.n === item.n).id),
+      .map((item) => /** @type {PlanSpread} */ (prepared.plan.spreads.find((sp) => sp.n === item.n)).id),
   )
   for (const [id, e] of Object.entries(next.spreads)) {
-    if (!generated.has(id) && ['high', 'low'].some((k) => e[k] && written.has(e[k].path))) delete next.spreads[id]
+    if (!generated.has(id) && /** @type {const} */ (['high', 'low']).some((k) => e[k] && written.has(e[k].path)))
+      delete next.spreads[id]
   }
 }
 
+/**
+ * @param {{ prepared: RunPrepared, next: ExportCache }} param0
+ */
 function recordOwnedFiles({ prepared: { cache }, next }) {
   next.ownedFiles = { ...(cache.ownedFiles || {}) }
   for (const e of Object.values(cache.spreads))
-    for (const k of ['high', 'low']) if (e[k]) next.ownedFiles[e[k].path] = e[k].stamp
+    for (const k of /** @type {const} */ (['high', 'low']))
+      if (e[k]) /** @type {Record<string, string | undefined>} */ (next.ownedFiles)[e[k].path] = e[k].stamp
 }
 
+/**
+ * @param {OpenExportRun} run
+ * @param {PlanSpread[]} required
+ */
 async function publishExport(run, required) {
   const { job, prepared, next, files, stage, stageCapability } = run
   const { cache, paths, lease } = prepared
@@ -471,19 +675,34 @@ async function publishExport(run, required) {
   })
 }
 
+/**
+ * @param {{ job: ExportJob, emit: Emit, results: ExportResult[] }} param0
+ */
 function finishPrepared({ job, emit, results }) {
   for (const item of results)
     if (item.state === 'prepared') {
       item.state = 'done'
       job.done++
-      emit('export.progress', { jobId: job.id, total: job.total, n: item.n, ...item })
+      emit('export.progress', {
+        jobId: job.id,
+        total: job.total,
+        n: item.n,
+        .../** @type {Partial<ExportResult>} */ (item),
+      })
     }
 }
 
+/**
+ * @param {RecoverableError} e
+ */
 function needsRecovery(e) {
   return !!(e.recoveryStage || e.recoveryJournal || e.recoveryLock || e.snapshotPath || e.retainedPath)
 }
 
+/**
+ * @param {ExportRun} run
+ * @param {RecoverableError} e
+ */
 async function exportFailed(run, e) {
   const { job, prepared, emit, stage } = run
   const requiresRecovery = needsRecovery(e)
@@ -517,6 +736,9 @@ async function exportFailed(run, e) {
   }
 }
 
+/**
+ * @param {ExportRun} run
+ */
 async function finishExport(run) {
   const { job, prepared, emit, results, pdfResult, stageCapability } = run
   const { paths, missingSheets, lease } = prepared
@@ -526,13 +748,13 @@ async function finishExport(run) {
       if (retirement.retainedPath)
         job.finishingErrors.push(`Prepared delivery work was retained at ${retirement.retainedPath}.`)
     } catch (cleanup) {
-      job.finishingErrors.push(cleanup.message)
+      job.finishingErrors.push(/** @type {Error} */ (cleanup).message)
     }
   }
   if (current === job) current = null
   try {
     await releaseJob(lease)
-  } catch (release) {
+  } catch (/** @type {any} */ release) {
     job.finishingErrors.push(
       `Delivery completed its file work, but its lease could not finish releasing: ${release.message}`,
     )
@@ -557,8 +779,14 @@ async function finishExport(run) {
   })
 }
 
+/**
+ * @param {ExportJob} job
+ * @param {RunPrepared} prepared
+ * @param {Emit} emit
+ */
 async function runExport(job, prepared, emit) {
   const { plan, cache, spreads, want, paths } = prepared
+  /** @type {ExportRun} */
   const run = {
     job,
     prepared,
@@ -575,8 +803,8 @@ async function runExport(job, prepared, emit) {
   }
   try {
     await openExportStage(run)
-    await exportSpreads(run)
-    if (want.pdf && !job.cancelled) await writeReviewPdf(run)
+    await exportSpreads(/** @type {OpenExportRun} */ (run))
+    if (want.pdf && !job.cancelled) await writeReviewPdf(/** @type {OpenExportRun} */ (run))
     if (job.cancelled) return
     const required = want.pdf ? plan.spreads : spreads
     await assertSnapshot(prepared, required)
@@ -584,11 +812,11 @@ async function runExport(job, prepared, emit) {
     retireReplacedEntries(run)
     recordOwnedFiles(run)
     if (run.pdfResult) run.next.pdf = { path: paths.pdf }
-    await publishExport(run, required)
+    await publishExport(/** @type {OpenExportRun} */ (run), required)
     job.cancelled = false // Stop requested after the committed marker cannot roll back a final set.
     finishPrepared(run)
   } catch (e) {
-    await exportFailed(run, e)
+    await exportFailed(run, /** @type {RecoverableError} */ (e))
   } finally {
     await finishExport(run)
   }

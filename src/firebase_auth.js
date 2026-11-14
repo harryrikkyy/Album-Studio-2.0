@@ -28,9 +28,40 @@ const SESSION_FILE = process.env.CH_SESSION_FILE || path.join(os.homedir(), '.ch
 const EXPIRY_SKEW_MS = 60 * 1000
 const REQUEST_TIMEOUT_MS = 20 * 1000
 
+/** @typedef {{ idToken: string, refreshToken: string, email: string, expiresAt: number }} Session */
+/**
+ * Identity Toolkit's signInWithIdp reply, as far as it is read here.
+ * @typedef {{
+ *   idToken?: string,
+ *   refreshToken?: string,
+ *   email?: string,
+ *   expiresIn?: string | number,
+ *   error?: { message?: string },
+ * }} SignInResponse
+ */
+/**
+ * securetoken's refresh reply, as far as it is read here.
+ * @typedef {{
+ *   id_token?: string,
+ *   refresh_token?: string,
+ *   expires_in?: string | number,
+ *   error?: { message?: string },
+ * }} RefreshResponse
+ */
+/**
+ * @typedef {{
+ *   generation: number,
+ *   controller: AbortController,
+ *   promise: Promise<string | null> | null,
+ * }} PendingRefresh
+ */
+
 // ── Pure response mappers (unit-tested) ──────────────────────────────────────
 
 // Identity Toolkit signInWithIdp response → our session shape.
+/**
+ * @param {SignInResponse | null | undefined} r
+ */
 function mapSignInResponse(r, now = Date.now()) {
   if (!r || !r.idToken || !r.refreshToken) {
     throw new Error((r && r.error && r.error.message) || 'signInWithIdp: no tokens returned')
@@ -44,6 +75,11 @@ function mapSignInResponse(r, now = Date.now()) {
 }
 
 // securetoken refresh response (snake_case) → our session shape.
+/**
+ * @param {RefreshResponse | null | undefined} r
+ * @param {string} prevRefresh
+ * @param {string} prevEmail
+ */
 function mapRefreshResponse(r, prevRefresh, prevEmail, now = Date.now()) {
   if (!r || !r.id_token) {
     throw new Error((r && r.error && r.error.message) || 'token refresh: no id_token returned')
@@ -60,13 +96,26 @@ function mapRefreshResponse(r, prevRefresh, prevEmail, now = Date.now()) {
 
 // The deadline covers DNS, connection and the complete response, including a server
 // that opens a socket but never finishes. A session change can abort a refresh sooner.
+/**
+ * @param {string} hostname
+ * @param {string} urlPath
+ * @param {string} body
+ * @param {string} contentType
+ * @param {AbortSignal} [signal]
+ */
 function httpsPost(hostname, urlPath, body, contentType, signal) {
   return new Promise((resolve, reject) => {
     const deadline = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
     const cancellation = signal ? AbortSignal.any([signal, deadline]) : deadline
+    /** @type {import('http').ClientRequest | undefined} */
     let req
+    /** @type {import('http').IncomingMessage | undefined} */
     let response
     let finished = false
+    /**
+     * @param {Error | null} error
+     * @param {unknown} [value]
+     */
     const finish = (error, value) => {
       if (finished) return
       finished = true
@@ -121,15 +170,26 @@ function httpsPost(hostname, urlPath, body, contentType, signal) {
       req.write(body)
       req.end()
     } catch (error) {
-      finish(error)
+      finish(/** @type {Error} */ (error))
     }
   })
 }
 
+/**
+ * @param {string} hostname
+ * @param {string} urlPath
+ * @param {Record<string, unknown>} bodyObj
+ */
 function httpsPostJson(hostname, urlPath, bodyObj) {
   return httpsPost(hostname, urlPath, JSON.stringify(bodyObj), 'application/json')
 }
 
+/**
+ * @param {string} hostname
+ * @param {string} urlPath
+ * @param {Record<string, string>} params
+ * @param {AbortSignal} [signal]
+ */
 function httpsPostForm(hostname, urlPath, params, signal) {
   return httpsPost(
     hostname,
@@ -142,15 +202,24 @@ function httpsPostForm(hostname, urlPath, params, signal) {
 
 // ── Network calls ────────────────────────────────────────────────────────────
 
+/**
+ * @param {string} googleIdToken
+ * @param {string} apiKey
+ */
 async function exchangeGoogleIdToken(googleIdToken, apiKey) {
   const r = await httpsPostJson('identitytoolkit.googleapis.com', `/v1/accounts:signInWithIdp?key=${apiKey}`, {
     postBody: `id_token=${googleIdToken}&providerId=google.com`,
     requestUri: 'http://localhost',
     returnSecureToken: true,
   })
-  return mapSignInResponse(r)
+  return mapSignInResponse(/** @type {SignInResponse} */ (r))
 }
 
+/**
+ * @param {string} refreshToken
+ * @param {string} apiKey
+ * @param {AbortSignal} [signal]
+ */
 async function refreshSession(refreshToken, apiKey, email = '', signal) {
   const r = await httpsPostForm(
     'securetoken.googleapis.com',
@@ -161,11 +230,14 @@ async function refreshSession(refreshToken, apiKey, email = '', signal) {
     },
     signal,
   )
-  return mapRefreshResponse(r, refreshToken, email)
+  return mapRefreshResponse(/** @type {RefreshResponse} */ (r), refreshToken, email)
 }
 
 // ── Persistence (only the refreshToken + email need to survive restarts) ──────
 
+/**
+ * @param {{ refreshToken: string, email?: string }} session
+ */
 function saveSession(session) {
   try {
     fs.writeFileSync(SESSION_FILE, JSON.stringify({ refreshToken: session.refreshToken, email: session.email || '' }), {
@@ -194,8 +266,10 @@ function clearSession() {
 
 // ── In-memory session + token accessor ───────────────────────────────────────
 
+/** @type {Session | null} */
 let _mem = null // { idToken, refreshToken, email, expiresAt }
 let _generation = 0
+/** @type {PendingRefresh | null} */
 let _refresh = null
 
 function invalidateRefresh() {
@@ -206,6 +280,9 @@ function invalidateRefresh() {
 }
 
 // Called right after a fresh Google sign-in with the exchanged session.
+/**
+ * @param {Session} session
+ */
 function setSession(session) {
   invalidateRefresh()
   _mem = session
@@ -215,6 +292,9 @@ function setSession(session) {
 // Returns a valid Firebase idToken, refreshing from the persisted refreshToken
 // when needed (e.g. app boot). Returns null when there is no session at all, so
 // callers can fall back to the offline license path.
+/**
+ * @param {string} apiKey
+ */
 async function getValidIdToken(apiKey) {
   if (_mem && _mem.idToken && _mem.expiresAt > Date.now()) return _mem.idToken
   if (_refresh) return _refresh.promise

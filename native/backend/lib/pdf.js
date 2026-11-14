@@ -15,6 +15,22 @@ const { validateProfile, assertProfileUsable } = require('./color')
 const MAX_JPEG_SOURCE_BYTES = 512 * 1024 * 1024
 const MAX_JPEG_PIXELS = MAX_JPEG_SOURCE_BYTES / 4
 
+/**
+ * What the marker walk has seen of one JPEG so far.
+ * @typedef {{
+ *   at: number,
+ *   frame: number | null,
+ *   frameIds: Set<number> | null,
+ *   scans: number,
+ *   ended: boolean,
+ *   chunks: Map<number, Buffer> | null,
+ *   chunkCount: number,
+ * }} JpegState
+ */
+
+/**
+ * @param {string} detail
+ */
 function jpegError(detail) {
   return new Error(
     `The JPEG page cannot be included safely (${detail}). ` +
@@ -22,8 +38,16 @@ function jpegError(detail) {
   )
 }
 
+/**
+ * @param {string} file
+ */
 async function readJpeg(file) {
-  const same = (a, b) => ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'].every((key) => a[key] === b[key])
+  /**
+   * @param {fs.BigIntStats} a
+   * @param {fs.BigIntStats} b
+   */
+  const same = (a, b) =>
+    /** @type {const} */ (['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs']).every((key) => a[key] === b[key])
   const changed = () => jpegError('the source changed while it was read')
   const before = await fs.promises.lstat(file, { bigint: true })
   if (!before.isFile()) throw jpegError('the source must be a regular file; resolve its symlink')
@@ -49,12 +73,20 @@ async function readJpeg(file) {
   }
 }
 
+/**
+ * @param {Buffer} buf
+ * @param {JpegState} state
+ */
 function nextJpegMarker(buf, state) {
   if (buf[state.at++] !== 0xff) throw new Error('Invalid JPEG marker.')
   while (buf[state.at] === 0xff) state.at++
   return buf[state.at++]
 }
 
+/**
+ * @param {Buffer} buf
+ * @param {number} at
+ */
 function jpegSegmentLength(buf, at) {
   if (at + 2 > buf.length) throw new Error('Truncated JPEG marker length.')
   const length = buf.readUInt16BE(at)
@@ -62,10 +94,18 @@ function jpegSegmentLength(buf, at) {
   return length
 }
 
+/**
+ * @param {number} marker
+ */
 function isDctFrameMarker(marker) {
   return marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)
 }
 
+/**
+ * @param {number} marker
+ * @param {Buffer} payload
+ * @param {JpegState} state
+ */
 function checkDctFrame(marker, payload, state) {
   // Eight-bit single-frame DCT, including sequential/progressive arithmetic
   // coding. Lossless and hierarchical frames cannot be embedded as DCTDecode.
@@ -83,6 +123,10 @@ function checkDctFrame(marker, payload, state) {
   if (state.frameIds.size !== state.frame) throw new Error('Duplicate JPEG frame components.')
 }
 
+/**
+ * @param {Buffer} payload
+ * @param {JpegState} state
+ */
 function checkScanHeader(payload, state) {
   const { frame, frameIds } = state
   const count = payload[0]
@@ -97,6 +141,10 @@ function checkScanHeader(payload, state) {
   state.scans++
 }
 
+/**
+ * @param {Buffer} payload
+ * @param {JpegState} state
+ */
 function collectIccChunk(payload, state) {
   if (payload.length < 14) throw new Error('Truncated JPEG ICC header.')
   const sequence = payload[12],
@@ -111,7 +159,11 @@ function collectIccChunk(payload, state) {
   state.chunks.set(sequence, payload.subarray(14))
 }
 
-/** Skip entropy bytes, escaped FFs and restart markers; next marker may start another scan. */
+/**
+ * Skip entropy bytes, escaped FFs and restart markers; next marker may start another scan.
+ * @param {Buffer} buf
+ * @param {number} start
+ */
 function skipEntropy(buf, start) {
   let at = start,
     entropy = false
@@ -137,7 +189,11 @@ function skipEntropy(buf, start) {
   return at
 }
 
-/** One marker and its segment, leaving `state.at` on the next marker. */
+/**
+ * One marker and its segment, leaving `state.at` on the next marker.
+ * @param {Buffer} buf
+ * @param {JpegState} state
+ */
 function readJpegSegment(buf, state) {
   const marker = nextJpegMarker(buf, state)
   if (marker === 0xd9) {
@@ -155,18 +211,29 @@ function readJpegSegment(buf, state) {
   if (marker === 0xda) state.at = skipEntropy(buf, state.at)
 }
 
+/**
+ * @param {JpegState} param0
+ */
 function jpegProfile({ chunks, chunkCount, frame }) {
   if (!chunks) return null
   if (chunks.size !== chunkCount) throw new Error('Missing JPEG ICC chunk.')
-  const profile = validateProfile(Buffer.concat(Array.from({ length: chunkCount }, (_, i) => chunks.get(i + 1))))
-  const expected = { 1: 'GRAY', 3: 'RGB ', 4: 'CMYK' }[frame]
+  const profile = validateProfile(
+    Buffer.concat(Array.from({ length: chunkCount }, (_, i) => /** @type {Buffer} */ (chunks.get(i + 1)))),
+  )
+  const expected = /** @type {Record<number, string>} */ ({ 1: 'GRAY', 3: 'RGB ', 4: 'CMYK' })[
+    /** @type {number} */ (frame)
+  ]
   if (profile.toString('ascii', 16, 20) !== expected) throw new Error('JPEG ICC profile channel mismatch.')
   return profile
 }
 
-/** Validate JPEG markers before handing binary bytes to PDF's decoder; gather ICC APP2 chunks. */
+/**
+ * Validate JPEG markers before handing binary bytes to PDF's decoder; gather ICC APP2 chunks.
+ * @param {Buffer} buf
+ */
 function jpegInfo(buf) {
   if (buf.length < 4 || buf.readUInt16BE(0) !== 0xffd8) throw new Error('Invalid JPEG signature.')
+  /** @type {JpegState} */
   const state = { at: 2, frame: null, frameIds: null, scans: 0, ended: false, chunks: null, chunkCount: 0 }
   while (state.at < buf.length && !state.ended) readJpegSegment(buf, state)
   if (!state.ended || !state.frame || !state.scans)
@@ -176,7 +243,10 @@ function jpegInfo(buf) {
   return { ...size, components: state.frame, profile: jpegProfile(state) }
 }
 
-/** Number of colour channels in a JPEG's frame header (1 grey, 3 RGB/YCbCr, 4 CMYK). */
+/**
+ * Number of colour channels in a JPEG's frame header (1 grey, 3 RGB/YCbCr, 4 CMYK).
+ * @param {Buffer} buf
+ */
 function jpegComponents(buf) {
   return jpegInfo(buf).components
 }
@@ -193,20 +263,33 @@ async function writeJpegPdf(file, pages, opts = {}) {
   const out = await fs.promises.open(tmp, 'wx', 0o600)
   let offset = 0
   const offsets = []
+  /**
+   * @param {string | Buffer} data
+   */
   const write = async (data) => {
     const buf = typeof data === 'string' ? Buffer.from(data, 'latin1') : data
     offset += buf.length
     await out.writeFile(buf)
   }
+  /**
+   * @param {number} n
+   * @param {string} body
+   */
   const obj = async (n, body) => {
     offsets[n] = offset
     await write(`${n} 0 obj\n${body}\nendobj\n`)
   }
 
   // Objects: 1 catalog, 2 pages, 3 info; then per page: page, contents, image.
+  /**
+   * @param {number} i
+   */
   const pageObj = (i) => 4 + i * 3
   const profiles = new Map()
   let count = pageObj(pages.length)
+  /**
+   * @param {string} s
+   */
   const esc = (s) =>
     String(s)
       .replace(/[\\()]/g, (c) => '\\' + c)
@@ -237,7 +320,7 @@ async function writeJpegPdf(file, pages, opts = {}) {
           .getSharp()(jpeg, { failOn: 'warning', limitInputPixels: MAX_JPEG_PIXELS, limitInputChannels: 4 })
           .stats()
       } catch (error) {
-        throw jpegError(error.message)
+        throw jpegError(/** @type {Error} */ (error).message)
       }
       const ppi = pages[i].ppi === undefined ? 300 : pages[i].ppi
       if (typeof ppi !== 'number' || !Number.isFinite(ppi) || ppi <= 0)

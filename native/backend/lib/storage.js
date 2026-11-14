@@ -25,9 +25,11 @@ const ALBUM = [
   { id: 'adjusted', label: 'Colour-adjusted photos' },
 ]
 
+/** @param {string} dir */
 async function sizeOf(dir) {
   let bytes = 0
   let files = 0
+  /** @param {string} d */
   const walk = async (d) => {
     for (const e of await fs.promises.readdir(d, { withFileTypes: true }).catch(() => [])) {
       const p = path.join(d, e.name)
@@ -42,6 +44,7 @@ async function sizeOf(dir) {
   return { bytes, files }
 }
 
+/** @param {string} albumPath */
 async function albumCacheDir(albumPath) {
   const a = await openAlbum({ path: albumPath })
   return path.join(a.outputFolder || path.join(a.path, 'exports'), '.album-studio')
@@ -50,9 +53,10 @@ async function albumCacheDir(albumPath) {
 // No persistent ownership catalogue exists for every legacy/global cache writer yet.
 // A category name cannot authorize deleting manual edits, recovery evidence or live work.
 // Empty categories are a no-op so clearing cannot race a cooperating or external creator.
+/** @param {string} file */
 async function preserveNonemptyCache(file) {
   const info = await fs.promises.lstat(file).catch((error) => {
-    if (error.code === 'ENOENT') return null
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null
     throw error
   })
   if (!info) return
@@ -86,6 +90,7 @@ async function storageUsage({ album } = {}) {
   const app = await Promise.all(
     APP.map(async (c) => ({ ...c, scope: 'app', ...(await sizeOf(path.join(cacheRoot(), c.id))) })),
   )
+  /** @type {{ id: string, label: string, scope: string, bytes: number, files: number }[]} */
   let albumCaches = []
   if (album) {
     const dir = await albumCacheDir(album)
@@ -100,7 +105,10 @@ async function storageUsage({ album } = {}) {
   }
 }
 
-/** Clear caches: `ids` from the app's list, and with `album`, from the album's. */
+/**
+ * Clear caches: `ids` from the app's list, and with `album`, from the album's.
+ * @param {{ ids: string[], album?: string }} options
+ */
 async function clearStorage({ ids, album }) {
   if (!Array.isArray(ids) || !ids.length) throw new Error('Choose what to clear.')
   for (const id of ids)
@@ -110,12 +118,14 @@ async function clearStorage({ ids, album }) {
   if (album)
     return require('./project').withProjectLease(
       album,
-      async ({ lease }) =>
+      async (/** @type {{ lease: import('./project_lock').ProjectLease }} */ { lease }) =>
         require('./output_lock').withProjectOutputs(
           lease,
           async () => {
             const dir = await albumCacheDir(album)
-            await lease.outputNamespace.assertFor(path.dirname(dir))
+            await /** @type {import('./output_lock').OutputLease} */ (lease.outputNamespace).assertFor(
+              path.dirname(dir),
+            )
             await validateOutputPaths(path.dirname(dir))
             for (const id of ids) {
               await lease.assertOwned()

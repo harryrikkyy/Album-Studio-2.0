@@ -15,6 +15,36 @@ const DEFAULTS = Object.freeze({
  *   code?: string, admitted?: boolean, submitted?: boolean, deliveryUnknown?: boolean, requiredBytes?: number
  * }} ProtocolFailure
  */
+/**
+ * A queued message: its frame, its promise, and how far it got.
+ * @typedef {{
+ *   buffer: Buffer,
+ *   bytes: number,
+ *   resolve: (value?: unknown) => void,
+ *   reject: (reason: Error) => void,
+ *   admitted: boolean,
+ *   submitted: boolean,
+ *   settled: boolean,
+ *   cancel?: () => void,
+ *   backpressured?: boolean
+ * }} QueuedMessage
+ * @typedef {{ bytes?: number, resolve: (value?: unknown) => void, reject: (reason: Error) => void }} ProtocolWaiter
+ * The part of a writable stream the writer uses; `process.stdout` in the backend.
+ * @typedef {{
+ *   write(chunk: Buffer, callback: (error?: Error | null) => void): boolean,
+ *   on(event: string, listener: (...args: unknown[]) => void): unknown,
+ *   removeListener(event: string, listener: (...args: unknown[]) => void): unknown,
+ *   destroyed?: boolean,
+ *   writableEnded?: boolean,
+ *   writable?: boolean
+ * }} ProtocolStream
+ */
+/**
+ * @param {string} code
+ * @param {string} message
+ * @param {{ admitted: boolean, submitted: boolean }} [item]
+ * @param {unknown} [cause]
+ */
 function failure(code, message, item, cause) {
   /** @type {ProtocolFailure} */
   const error = new Error(message, cause ? { cause } : undefined)
@@ -26,6 +56,10 @@ function failure(code, message, item, cause) {
   }
   return error
 }
+/**
+ * @param {ProtocolStream} stream
+ * @param {Partial<typeof DEFAULTS>} [options]
+ */
 function createProtocolWriter(stream, options = {}) {
   if (
     !stream ||
@@ -35,24 +69,25 @@ function createProtocolWriter(stream, options = {}) {
   )
     throw new Error('A protocol writer requires a writable stream with lifecycle events.')
   const limits = { ...DEFAULTS, ...options }
-  for (const key of Object.keys(DEFAULTS))
+  for (const key of /** @type {(keyof typeof DEFAULTS)[]} */ (Object.keys(DEFAULTS)))
     if (!Number.isSafeInteger(limits[key]) || limits[key] < 1 || limits[key] > Number.MAX_SAFE_INTEGER)
       throw new Error(`Protocol ${key} must be a positive safe integer.`)
   if (limits.maxMessageBytes > limits.maxQueuedBytes || limits.writeTimeoutMs > 2147483647)
     throw new Error('Protocol message bytes must fit the queue and the write deadline must fit a timer.')
-  const queue = [],
-    capacityWaiters = [],
-    flushWaiters = []
-  let active = null,
+  const queue = /** @type {QueuedMessage[]} */ ([]),
+    capacityWaiters = /** @type {(ProtocolWaiter & { bytes: number })[]} */ ([]),
+    flushWaiters = /** @type {ProtocolWaiter[]} */ ([])
+  let active = /** @type {QueuedMessage | null} */ (null),
     queuedBytes = 0,
-    terminal = null,
+    terminal = /** @type {Error | null} */ (null),
     accepted = 0,
     completed = 0,
     rejected = 0,
     completedBytes = 0
   const rejectedItem = { admitted: false, submitted: false }
-  const hasCapacity = (bytes) => queue.length < limits.maxQueuedMessages && queuedBytes + bytes <= limits.maxQueuedBytes
-  const terminalError = (item) =>
+  const hasCapacity = (/** @type {number} */ bytes) =>
+    queue.length < limits.maxQueuedMessages && queuedBytes + bytes <= limits.maxQueuedBytes
+  const terminalError = (/** @type {{ admitted: boolean, submitted: boolean }} */ item) =>
     failure(
       'PROTOCOL_STREAM_FAILED',
       `The protocol output is unavailable: ${terminal?.message || 'the stream closed'}. ` +
@@ -66,6 +101,7 @@ function createProtocolWriter(stream, options = {}) {
     }
     if (!queue.length) for (const waiter of flushWaiters.splice(0)) waiter.resolve()
   }
+  /** @param {unknown} cause */
   function failAll(cause) {
     if (terminal) return
     terminal = cause instanceof Error ? cause : new Error(String(cause || 'The writable stream failed.'))
@@ -169,6 +205,7 @@ function createProtocolWriter(stream, options = {}) {
         limits: { ...limits },
       })
     },
+    /** @param {unknown} message */
     write(message) {
       if (terminal) {
         rejected++

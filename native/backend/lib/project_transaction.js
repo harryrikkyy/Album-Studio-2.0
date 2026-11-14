@@ -7,13 +7,46 @@ const path = require('path')
 const crypto = require('crypto')
 const exclusive = require('./exclusive_rename')
 /** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
+/** @typedef {RecoverableError & { revision?: string | null }} SaveError */
+/** @typedef {import('./verified_file').FileNode} FileNode */
+/** @typedef {{ dev: string | bigint, ino: string | bigint }} NodeIdentity */
+/** @typedef {{ digest: string, size: number }} Description */
+/** @typedef {NonNullable<Awaited<ReturnType<typeof record>>>} ProjectRecord */
+/** @typedef {{ digest?: string, size?: number, node?: FileNode, foreign?: boolean }} PublicState */
+/** @typedef {Awaited<ReturnType<typeof contextOf>>} ProjectContext */
+/**
+ * @typedef {{
+ *   version: number,
+ *   file: string,
+ *   folder: string,
+ *   name: string,
+ *   old: Description,
+ *   next: Description,
+ *   backup: Description | null,
+ *   installProject: FileNode,
+ *   installBackup: FileNode,
+ * }} ProjectJournal
+ */
 const MAX_PROJECT_BYTES = 64 * 1024 * 1024
 const MAX_JOURNAL_BYTES = 65536
 const SAVE = /^save-[a-f0-9-]{36}$/
+/** @param {string | Buffer} bytes */
 const revisionOf = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex')
+/**
+ * @param {NodeIdentity | null | undefined} a
+ * @param {NodeIdentity | null | undefined} b
+ */
 const sameNode = (a, b) => a && b && String(a.dev) === String(b.dev) && String(a.ino) === String(b.ino)
-const sameRead = (a, b) => sameNode(a, b) && ['size', 'mtimeNs', 'ctimeNs'].every((k) => a[k] === b[k])
+/**
+ * @param {fs.BigIntStats} a
+ * @param {fs.BigIntStats | null} b
+ */
+const sameRead = (a, b) =>
+  sameNode(a, b) &&
+  /** @type {const} */ (['size', 'mtimeNs', 'ctimeNs']).every((k) => a[k] === /** @type {fs.BigIntStats} */ (b)[k])
+/** @param {fs.BigIntStats} st */
 const nodeOf = (st) => ({ dev: String(st.dev), ino: String(st.ino) })
+/** @param {string} file */
 const stat = (file) =>
   fs.promises.lstat(file, { bigint: true }).catch((error) => {
     if (error.code === 'ENOENT') return null
@@ -25,6 +58,7 @@ const changed = () =>
       'The current revision and recovery copies have been preserved; review them before retrying.',
   )
 
+/** @param {string} file */
 async function record(file, maximum = MAX_PROJECT_BYTES) {
   const before = await stat(file)
   if (!before) return null
@@ -58,21 +92,39 @@ async function record(file, maximum = MAX_PROJECT_BYTES) {
     await handle.close()
   }
 }
+/**
+ * @param {PublicState | null | undefined} actual
+ * @param {Description | null | undefined} expected
+ */
 const matches = (actual, expected) =>
   !!actual && !!expected && actual.digest === expected.digest && actual.size === expected.size
-const publicOwned = (actual, expected, node) => matches(actual, expected) && sameNode(actual.node, node)
+/**
+ * @param {PublicState | null | undefined} actual
+ * @param {Description | null | undefined} expected
+ * @param {NodeIdentity | null | undefined} node
+ */
+const publicOwned = (actual, expected, node) =>
+  matches(actual, expected) && sameNode(/** @type {PublicState} */ (actual).node, node)
+/** @param {Description} r */
 const description = (r) => ({ digest: r.digest, size: r.size })
 
+/** @param {string} folder */
 async function syncDirectory(folder) {
   const handle = await fs.promises.open(folder, 'r')
   try {
     await handle.sync()
   } catch (error) {
-    if (!['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EISDIR'].includes(error.code)) throw error
+    if (
+      !['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EISDIR'].includes(
+        /** @type {{ code: string }} */ (error).code,
+      )
+    )
+      throw error
   } finally {
     await handle.close()
   }
 }
+/** @param {string} folder */
 async function realDirectory(folder, create = false) {
   if (create)
     await fs.promises.mkdir(folder, { mode: 0o700 }).catch((error) => {
@@ -85,12 +137,17 @@ async function realDirectory(folder, create = false) {
     )
   return info
 }
+/** @param {string} file */
 async function contextOf(file) {
   const folder = await fs.promises.realpath(path.dirname(path.resolve(file)))
   const target = path.join(folder, path.basename(file))
   const base = `.album-studio-project-state-${revisionOf(path.basename(target)).slice(0, 24)}`
   return { file: target, folder, metadata: path.join(folder, base) }
 }
+/**
+ * @param {string} file
+ * @param {string | Buffer} bytes
+ */
 async function writeNew(file, bytes, mode = 0o600) {
   const handle = await fs.promises.open(
     file,
@@ -104,6 +161,11 @@ async function writeNew(file, bytes, mode = 0o600) {
     await handle.close()
   }
 }
+/**
+ * @param {string} source
+ * @param {string} target
+ * @param {Description | null} expected
+ */
 async function copyNew(source, target, expected) {
   if (!matches(await record(source), expected)) throw changed()
   await fs.promises.copyFile(source, target, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE)
@@ -118,6 +180,10 @@ async function copyNew(source, target, expected) {
   }
   return copied
 }
+/**
+ * @param {string} from
+ * @param {string} to
+ */
 async function move(from, to) {
   const before = await stat(from)
   if (!before) throw new Error(`The project recovery source ${from} is missing.`)
@@ -131,6 +197,10 @@ async function move(from, to) {
   await syncDirectory(path.dirname(from))
   if (path.dirname(from) !== path.dirname(to)) await syncDirectory(path.dirname(to))
 }
+/**
+ * @param {string} stage
+ * @param {RecoverableError} error
+ */
 function recoveryError(stage, error) {
   const retained = error.recoveryStage || stage
   /** @type {RecoverableError} */
@@ -144,8 +214,10 @@ function recoveryError(stage, error) {
   if (error.code) failure.code = error.code
   return failure
 }
+/** @param {any} r */
 const validDescription = (r) =>
   r && /^[a-f0-9]{64}$/.test(r.digest) && Number.isSafeInteger(r.size) && r.size >= 0 && r.size <= MAX_PROJECT_BYTES
+/** @param {any} n */
 const validNode = (n) => n && /^\d+$/.test(n.dev) && /^\d+$/.test(n.ino)
 const PROJECT_STAGE_NAMES = new Set([
   'journal.json',
@@ -161,8 +233,13 @@ const PROJECT_STAGE_NAMES = new Set([
   'commit.json',
   'commit.part.json',
 ])
-// A journal this transaction wrote for this project: version 1, its own stage name, valid
-// snapshot descriptions and installed file nodes.
+/**
+ * A journal this transaction wrote for this project: version 1, its own stage name, valid
+ * snapshot descriptions and installed file nodes.
+ * @param {any} journal
+ * @param {ProjectContext} context
+ * @param {string} stage
+ */
 function validProjectJournal(journal, context, stage) {
   return (
     !!journal &&
@@ -178,8 +255,11 @@ function validProjectJournal(journal, context, stage) {
     validNode(journal.installBackup)
   )
 }
-// Every stage entry is a known snapshot, journal or marker name (or a restore copy) and an
-// independent regular file.
+/**
+ * Every stage entry is a known snapshot, journal or marker name (or a restore copy) and an
+ * independent regular file.
+ * @param {string} stage
+ */
 async function checkProjectStage(stage) {
   for (const name of await fs.promises.readdir(stage)) {
     if (!PROJECT_STAGE_NAMES.has(name) && !/^restore-(project|backup)-[a-f0-9-]{36}$/.test(name))
@@ -189,18 +269,26 @@ async function checkProjectStage(stage) {
       throw new Error(`Non-regular project recovery entry ${path.join(stage, name)}; it was preserved.`)
   }
 }
-// The retained old, next and backup snapshots still match the journal.
+/**
+ * The retained old, next and backup snapshots still match the journal.
+ * @param {string} stage
+ * @param {ProjectJournal} journal
+ */
 async function checkProjectSnapshots(stage, journal) {
-  for (const [name, expected] of [
+  for (const [name, expected] of /** @type {[string, Description][]} */ ([
     ['old-project.json', journal.old],
     ['next-project.json', journal.next],
     ...(journal.backup ? [['old-backup', journal.backup]] : []),
-  ]) {
+  ])) {
     if (!matches(await record(path.join(stage, name)), expected))
       throw new Error(`The retained project snapshot ${path.join(stage, name)} changed; it was preserved.`)
   }
 }
-// Whether the stage holds a commit marker for exactly this journal revision.
+/**
+ * Whether the stage holds a commit marker for exactly this journal revision.
+ * @param {string} stage
+ * @param {string} digest
+ */
 async function projectCommitted(stage, digest) {
   const committed = await record(path.join(stage, 'commit.json'), MAX_JOURNAL_BYTES)
   if (!committed) return false
@@ -214,6 +302,10 @@ async function projectCommitted(stage, digest) {
     throw new Error('The project commit marker does not match its journal.')
   return true
 }
+/**
+ * @param {ProjectContext} context
+ * @param {string} stage
+ */
 async function journalOf(context, stage) {
   await realDirectory(stage)
   const raw = await record(path.join(stage, 'journal.json'), MAX_JOURNAL_BYTES)
@@ -230,6 +322,10 @@ async function journalOf(context, stage) {
   await checkProjectSnapshots(stage, journal)
   return { journal, digest: raw.digest, committed: await projectCommitted(stage, raw.digest) }
 }
+/**
+ * @param {ProjectContext} context
+ * @param {string} stage
+ */
 async function retire(context, stage) {
   await journalOf(context, stage)
   const history = path.join(context.metadata, 'history')
@@ -239,22 +335,31 @@ async function retire(context, stage) {
   try {
     await move(stage, target)
   } catch (error) {
-    if (!(await stat(stage)) && sameNode(before, await stat(target))) throw recoveryError(target, error)
+    if (!(await stat(stage)) && sameNode(before, await stat(target)))
+      throw recoveryError(target, /** @type {RecoverableError} */ (error))
     throw error
   }
   try {
     await journalOf(context, target)
   } catch (error) {
-    throw recoveryError(target, error)
+    throw recoveryError(target, /** @type {RecoverableError} */ (error))
   }
   return target
 }
+/** @param {string} file */
 async function optionalPublic(file) {
   const info = await stat(file)
   if (!info) return null
   if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1n) return { foreign: true }
   return record(file)
 }
+/**
+ * @param {ProjectContext} context
+ * @param {string} stage
+ * @param {ProjectJournal} journal
+ * @param {'project' | 'backup'} which
+ * @param {() => unknown} assertOwned
+ */
 async function restoreOne(context, stage, journal, which, assertOwned) {
   const project = which === 'project',
     file = context.file + (project ? '' : '.bak')
@@ -292,11 +397,16 @@ async function restoreOne(context, stage, journal, which, assertOwned) {
   try {
     await move(restored, file)
   } catch (error) {
-    if (!['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw error
+    if (!['EEXIST', 'ENOTEMPTY'].includes(/** @type {{ code: string }} */ (error).code)) throw error
     return { preservedExternal: true }
   }
   return { preservedExternal: false }
 }
+/**
+ * @param {ProjectContext} context
+ * @param {string} stage
+ * @param {() => unknown} assertOwned
+ */
 async function recoverStage(context, stage, assertOwned) {
   let committed = false
   try {
@@ -312,8 +422,8 @@ async function recoverStage(context, stage, assertOwned) {
     await journalOf(context, stage)
     return await retire(context, stage)
   } catch (error) {
-    if (committed) error.projectCommitted = true
-    throw recoveryError(stage, error)
+    if (committed) /** @type {RecoverableError} */ (error).projectCommitted = true
+    throw recoveryError(stage, /** @type {RecoverableError} */ (error))
   }
 }
 /** @param {string} file @param {{ assertOwned?: () => unknown }} [options] */
@@ -330,7 +440,12 @@ async function recoverProject(file, { assertOwned } = {}) {
   return { recovered }
 }
 
-/** @param {{ assertOwned?: () => unknown }} [options] */
+/**
+ * @param {string} file
+ * @param {unknown} data
+ * @param {string | null | undefined} expectedRevision
+ * @param {{ assertOwned?: () => unknown }} [options]
+ */
 async function saveProject(file, data, expectedRevision, options = {}) {
   const { assertOwned } = options
   if (typeof assertOwned !== 'function' || !/^[a-f0-9]{64}$/.test(expectedRevision || ''))
@@ -373,11 +488,28 @@ async function saveProject(file, data, expectedRevision, options = {}) {
     const historyPath = await retire(context, stage)
     return { revision: next.digest, committed: true, historyPath }
   } catch (error) {
-    throw await failedProjectSave(error, context, prepared, stage, published, committed, committedRevision, assertOwned)
+    throw await failedProjectSave(
+      /** @type {SaveError} */ (error),
+      context,
+      prepared,
+      stage,
+      published,
+      committed,
+      committedRevision,
+      assertOwned,
+    )
   }
 }
-// Writes the old, next and backup snapshots and the copies to install, then the journal that
-// names them, in the private preparation folder.
+/**
+ * Writes the old, next and backup snapshots and the copies to install, then the journal that
+ * names them, in the private preparation folder.
+ * @param {ProjectContext} context
+ * @param {string} prepared
+ * @param {string} name
+ * @param {ProjectRecord} previous
+ * @param {ProjectRecord | null} backup
+ * @param {string} text
+ */
 async function prepareProjectSave(context, prepared, name, previous, backup, text) {
   await writeNew(path.join(prepared, 'old-project.json'), previous.bytes, previous.mode)
   await writeNew(path.join(prepared, 'next-project.json'), text, previous.mode)
@@ -409,8 +541,18 @@ async function prepareProjectSave(context, prepared, name, previous, backup, tex
   await syncDirectory(prepared)
   return { next, installedProject, installedBackup }
 }
-// Captures the public backup and project into the stage and installs the prepared copies,
-// checking each capture and the result, with the lease checked between the moves.
+/**
+ * Captures the public backup and project into the stage and installs the prepared copies,
+ * checking each capture and the result, with the lease checked between the moves.
+ * @param {ProjectContext} context
+ * @param {string} stage
+ * @param {ProjectRecord} previous
+ * @param {ProjectRecord | null} backup
+ * @param {ProjectRecord} next
+ * @param {ProjectRecord} installedProject
+ * @param {ProjectRecord} installedBackup
+ * @param {() => unknown} assertOwned
+ */
 async function installProjectSave(
   context,
   stage,
@@ -439,8 +581,18 @@ async function installProjectSave(
   )
     throw changed()
 }
-// After a failed save: recover a published stage (reporting where its evidence stays if that
-// fails too), point at unpublished snapshots, and say so when the save had already committed.
+/**
+ * After a failed save: recover a published stage (reporting where its evidence stays if that
+ * fails too), point at unpublished snapshots, and say so when the save had already committed.
+ * @param {SaveError} error
+ * @param {ProjectContext} context
+ * @param {string} prepared
+ * @param {string} stage
+ * @param {boolean} published
+ * @param {boolean} committed
+ * @param {string | null} committedRevision
+ * @param {() => unknown} assertOwned
+ */
 async function failedProjectSave(
   error,
   context,
@@ -461,8 +613,8 @@ async function failedProjectSave(
       }
       await recoverStage(context, stage, assertOwned)
     } catch (recovery) {
-      error.message += ` ${recovery.message}`
-      error.recoveryStage = recovery.recoveryStage || stage
+      error.message += ` ${/** @type {RecoverableError} */ (recovery).message}`
+      error.recoveryStage = /** @type {RecoverableError} */ (recovery).recoveryStage || stage
     }
   } else if (await stat(prepared)) error.message += ` Unpublished recovery snapshots remain at ${prepared}.`
   if (committed) {
@@ -473,7 +625,10 @@ async function failedProjectSave(
   return error
 }
 
-/** Permit a missing project name only when a complete, bounded pending journal retains it. */
+/**
+ * Permit a missing project name only when a complete, bounded pending journal retains it.
+ * @param {string | { file?: unknown } | null | undefined} input
+ */
 async function recoveryLocation(input) {
   const supplied = typeof input === 'string' ? input : input && input.file
   if (typeof supplied !== 'string' || !supplied) return null
@@ -501,6 +656,7 @@ async function recoveryLocation(input) {
   return null
 }
 
+/** @param {string} file */
 async function readProjectSnapshot(file) {
   const current = await record(file)
   if (!current)

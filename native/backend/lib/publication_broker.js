@@ -14,19 +14,47 @@ const { publishFiles, recoverFiles, fingerprintFile, matchesFileRevision } = req
  */
 const { isPrivateName } = require('./publication_paths')
 const { createPublicationIO } = require('./publication_io')
-/** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
+/**
+ * @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError
+ * @typedef {import('./verified_file').FileRecord} FileRecord
+ * @typedef {Awaited<ReturnType<typeof acquirePublicationDirectories>>} PublicationLease
+ * @typedef {ReturnType<typeof inputReader>} InputReader
+ * @typedef {{ path: string, revision: FileRecord, replacesSource: boolean }} EarlierReceipt
+ * @typedef {{ mode: 'overwrite' | 'new' }
+ *   | { mode: 'source', digest: string, size: string }
+ *   | { mode: 'exact', record: FileRecord }} FixedExpectation
+ * @typedef {{
+ *   mode: 'document',
+ *   currentPath: string | null,
+ *   sourcePath: string | null,
+ *   digest: string | null,
+ *   size: string | null,
+ *   publication: EarlierReceipt | null,
+ * }} DocumentExpectation
+ * @typedef {FixedExpectation | DocumentExpectation} Expectation
+ * @typedef {{ version: number, target: string, expected: Expectation }} Request A request as the client claims it;
+ *   requestOf checks that claim.
+ * @typedef {{ length: number, digest: string }} Payload
+ */
 const MAX_HEADER = 65536
 const SHA = /^[a-f0-9]{64}$/
+/** @param {string} message */
 const invalid = (message) =>
   Object.assign(new Error(message), /** @satisfies {Partial<RecoverableError>} */ ({ code: 'PUBLICATION_PROTOCOL' }))
+/** @param {string} message */
 const changed = (message) =>
   Object.assign(new Error(message), /** @satisfies {Partial<RecoverableError>} */ ({ code: 'PUBLICATION_CONFLICT' }))
 const io = createPublicationIO({ subject: 'native publication', changed, readRecord: fingerprintFile })
+/**
+ * @param {unknown} value
+ * @param {string[]} keys
+ */
 function exactKeys(value, keys) {
   return (
     value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every((k) => keys.includes(k))
   )
 }
+/** @param {import('stream').Readable} input */
 function inputReader(input) {
   const iterator = input[Symbol.asyncIterator]()
   let buffer = Buffer.alloc(0),
@@ -38,6 +66,10 @@ function inputReader(input) {
       buffer = ended ? Buffer.alloc(0) : Buffer.from(item.value)
     }
   }
+  /**
+   * @param {number} length
+   * @param {(part: Buffer) => unknown} sink
+   */
   async function consume(length, sink) {
     let remaining = length
     while (remaining) {
@@ -50,7 +82,9 @@ function inputReader(input) {
       remaining -= count
     }
   }
+  /** @param {number} length */
   async function exact(length) {
+    /** @type {Buffer[]} */
     const parts = []
     await consume(length, (part) => parts.push(Buffer.from(part)))
     return Buffer.concat(parts, length)
@@ -73,14 +107,20 @@ function inputReader(input) {
     },
   }
 }
-/** @returns {Promise<void>} */
+/**
+ * @param {NodeJS.WritableStream} output
+ * @param {unknown} value
+ * @returns {Promise<void>}
+ */
 function write(output, value) {
   const bytes = JSON.stringify(value) + '\n'
   if (Buffer.byteLength(bytes) > MAX_HEADER)
     return Promise.reject(invalid('The native publication reply exceeded its 64 KiB limit.'))
   return new Promise((resolve, reject) => output.write(bytes, (error) => (error ? reject(error) : resolve())))
 }
+/** @param {any} error Whatever was thrown. */
 function errorValue(error) {
+  /** @type {Record<string, unknown>} */
   const out = {
     message: String((error && error.message) || error).slice(0, 12000),
     code: typeof error.code === 'string' ? error.code.slice(0, 128) : 'PUBLICATION_FAILED',
@@ -98,6 +138,7 @@ function errorValue(error) {
 }
 // Absolute only: these paths decide whether the conflict check runs, so they must not resolve
 // against the broker's working directory.
+/** @param {unknown} value */
 function optionalPath(value) {
   return (
     value === null ||
@@ -109,6 +150,7 @@ function optionalPath(value) {
       path.isAbsolute(value))
   )
 }
+/** @param {{ digest?: unknown, size?: unknown }} e */
 function sourceRevision(e) {
   return (
     typeof e.digest === 'string' &&
@@ -119,6 +161,7 @@ function sourceRevision(e) {
   )
 }
 // The request's own shape: version 1, an absolute and well-formed target, and an expectation.
+/** @param {Request} request */
 function validRequestShape(request) {
   return (
     exactKeys(request, ['version', 'target', 'expected']) &&
@@ -131,6 +174,7 @@ function validRequestShape(request) {
     !!request.expected
   )
 }
+/** @type {Readonly<Record<string, string[]>>} */
 const EXPECTATION_FIELDS = Object.freeze({
   overwrite: ['mode'],
   new: ['mode'],
@@ -139,6 +183,7 @@ const EXPECTATION_FIELDS = Object.freeze({
   document: ['mode', 'currentPath', 'sourcePath', 'digest', 'size', 'publication'],
 })
 // Exactly the mode's fields, with a valid revision for the source and exact modes.
+/** @param {Expectation} e */
 function validExpectationFields(e) {
   const fields = EXPECTATION_FIELDS[e.mode]
   return (
@@ -150,6 +195,7 @@ function validExpectationFields(e) {
   )
 }
 // A document names its current and origin paths and carries decoder evidence, or none at all.
+/** @param {DocumentExpectation} e */
 function validDocumentEvidence(e) {
   return (
     optionalPath(e.currentPath) &&
@@ -158,6 +204,7 @@ function validDocumentEvidence(e) {
   )
 }
 // An earlier receipt, if any, is an exact revision of an absolute path.
+/** @param {EarlierReceipt | null} publication */
 function validEarlierReceipt(publication) {
   return (
     publication === null ||
@@ -168,6 +215,7 @@ function validEarlierReceipt(publication) {
       matchesFileRevision(publication.revision, publication.revision))
   )
 }
+/** @param {Request} request */
 function requestOf(request) {
   if (!validRequestShape(request))
     throw invalid('Native publication requires an absolute target and explicit overwrite expectation.')
@@ -181,21 +229,26 @@ function requestOf(request) {
   }
   return request
 }
+/** @param {string} name */
 async function canonicalName(name) {
   const file = path.resolve(name)
   try {
     return await fs.promises.realpath(file)
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error
     try {
       return path.join(await fs.promises.realpath(path.dirname(file)), path.basename(file))
     } catch (parentError) {
-      if (parentError.code !== 'ENOENT') throw parentError
+      if (/** @type {NodeJS.ErrnoException} */ (parentError).code !== 'ENOENT') throw parentError
       return file
     }
   }
 }
 // A new file that already exists, or a source or exact revision the file no longer matches.
+/**
+ * @param {FixedExpectation} e
+ * @param {FileRecord | null} before
+ */
 function fixedModeConflict(e, before) {
   return (
     (e.mode === 'new' && before) ||
@@ -204,6 +257,10 @@ function fixedModeConflict(e, before) {
   )
 }
 // Which of a document's recorded paths name the target on disk, resolved in this order.
+/**
+ * @param {string} target
+ * @param {DocumentExpectation} e
+ */
 async function documentAliases(target, e) {
   const physical = await canonicalName(target)
   const current = e.currentPath !== null && (await canonicalName(e.currentPath)) === physical
@@ -211,6 +268,11 @@ async function documentAliases(target, e) {
   const source = e.sourcePath !== null && (await canonicalName(e.sourcePath)) === physical
   return { current, previous, source }
 }
+/**
+ * @param {string} target
+ * @param {FileRecord | null} before
+ * @param {Expectation} e
+ */
 async function validateExpectation(target, before, e) {
   const conflict = () =>
     changed(
@@ -222,7 +284,7 @@ async function validateExpectation(target, before, e) {
   }
   const { current, previous, source } = await documentAliases(target, e)
   if (previous) {
-    if (!matchesFileRevision(before, e.publication.revision)) throw conflict()
+    if (!matchesFileRevision(before, /** @type {EarlierReceipt} */ (e.publication).revision)) throw conflict()
   } else if (current && source) {
     if (!sourceRevision(e) || !before || before.digest !== e.digest || before.size !== e.size) throw conflict()
   } else if (current)
@@ -235,6 +297,7 @@ async function validateExpectation(target, before, e) {
 }
 
 // Reads the request and refuses a reserved target name, as typed or as spelled on disk.
+/** @param {InputReader} reader */
 async function admit(reader) {
   const request = requestOf(await reader.json()),
     folder = path.dirname(request.target),
@@ -243,18 +306,25 @@ async function admit(reader) {
   if (isPrivateName(name) || name === '.' || name === '..' || name.length > 255) throw reserved()
   // An existing target is also judged by its name on disk, which macOS may spell differently.
   const existing = await fs.promises.realpath(request.target).catch((error) => {
-    if (error.code === 'ENOENT') return null
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null
     throw error
   })
   if (existing && isPrivateName(path.basename(existing))) throw reserved()
   return { request, folder, name }
 }
+/** @param {Payload} payload */
 const validPayload = (payload) =>
   exactKeys(payload, ['length', 'digest']) &&
   Number.isSafeInteger(payload.length) &&
   payload.length >= 0 &&
   SHA.test(payload.digest || '')
 // Streams the declared bytes into the stage's read-only source file, hashing them on the way.
+/**
+ * @param {InputReader} reader
+ * @param {Payload} payload
+ * @param {string} stage
+ * @param {string} source
+ */
 async function stageInput(reader, payload, stage, source) {
   const handle = await fs.promises.open(source, 'wx', 0o600),
     hash = crypto.createHash('sha256')
@@ -272,7 +342,9 @@ async function stageInput(reader, payload, stage, source) {
   try {
     await handle.close()
   } catch (error) {
-    if (readFailure) readFailure.message += ` Closing the staged file also failed: ${error.message}`
+    if (readFailure)
+      /** @type {Error} */ (readFailure).message +=
+        ` Closing the staged file also failed: ${/** @type {Error} */ (error).message}`
     else readFailure = error
   }
   if (readFailure)
@@ -286,6 +358,12 @@ async function stageInput(reader, payload, stage, source) {
     )
 }
 // Retains the staged input in history. The save has committed, so a failure here says so.
+/**
+ * @param {PublicationLease} lease
+ * @param {string} metadata
+ * @param {string} stage
+ * @param {BrokerResult} result
+ */
 async function keepInputHistory(lease, metadata, stage, result) {
   const inputs = path.join(metadata, 'inputs')
   try {
@@ -296,7 +374,7 @@ async function keepInputHistory(lease, metadata, stage, result) {
     result.inputHistory = retained
   } catch (error) {
     Object.assign(
-      error,
+      /** @type {Error} */ (error),
       /** @satisfies {Partial<RecoverableError & { publicationCommitted: boolean }>} */ ({
         publicationCommitted: true,
         recoveryStage: stage,
@@ -307,13 +385,18 @@ async function keepInputHistory(lease, metadata, stage, result) {
 }
 // Releases the namespace lease. A release failure joins an earlier failure, or becomes the
 // failure itself and keeps a committed save's evidence.
+/**
+ * @param {PublicationLease} lease
+ * @param {RecoverableError | undefined} failure
+ * @param {BrokerResult | undefined} result
+ */
 async function releaseLease(lease, failure, result) {
   try {
     await lease.release()
   } catch (error) {
-    if (failure) failure.message += ` Namespace release also failed: ${error.message}`
+    if (failure) failure.message += ` Namespace release also failed: ${/** @type {Error} */ (error).message}`
     else {
-      failure = error
+      failure = /** @type {RecoverableError} */ (error)
       if (result && result.committed)
         Object.assign(
           failure,
@@ -327,6 +410,7 @@ async function releaseLease(lease, failure, result) {
   return failure
 }
 
+/** @param {{ input?: import('stream').Readable, output?: NodeJS.WritableStream }} [options] */
 async function run({ input = process.stdin, output = process.stdout } = {}) {
   const reader = inputReader(input)
   let lease, failure, inputStage
@@ -366,7 +450,7 @@ async function run({ input = process.stdin, output = process.stdout } = {}) {
     const { name: _name, ...revision } = result.records[0]
     result.fileReceipt = { path: path.join(physical, name), revision, replacesSource }
     await keepInputHistory(lease, metadata, stage, result)
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     if (!error.recoveryStage && inputStage) error.recoveryStage = inputStage
     failure = error
   }

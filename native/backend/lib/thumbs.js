@@ -29,24 +29,57 @@ const POOL = 6
 const RECIPE = 'upright-sharp400-jpeg70-v2-frozen'
 const jobs = new Map()
 
+/** @typedef {Awaited<ReturnType<typeof thumbState>>} ThumbState */
+/** @typedef {{ source: string, sourceKey: string, thumb: string, digest: string }} ThumbEvidence */
+/**
+ * @typedef {{
+ *   path: string,
+ *   name: string,
+ *   exists: boolean,
+ *   photos: number,
+ *   raws: number,
+ *   thumbs: number,
+ *   missing: string[],
+ *   samples: string[],
+ *   evidence?: ThumbEvidence[],
+ * }} FolderSurvey
+ */
+
 const getSharp = () => require('../../../src/sharp_config').getSharp()
 
-/** Which files of a folder are photos (the folder's own files only, not subfolders). */
+/**
+ * Which files of a folder are photos (the folder's own files only, not subfolders).
+ * @param {string} name
+ */
 function isPhoto(name) {
   return !name.startsWith('.') && (SHARP_READS.test(name) || isRaw(name))
 }
 
+/**
+ * @param {string} dest
+ */
 const evidenceRoot = (dest) => path.join(path.dirname(dest), '.album-studio-thumbs')
+/**
+ * @param {string} dest
+ */
 const evidencePath = (dest) =>
   path.join(evidenceRoot(dest), crypto.createHash('sha256').update(path.resolve(dest)).digest('hex') + '.json')
+/**
+ * @param {string} file
+ */
 async function optionalDigest(file) {
   try {
     return await fileDigest(file)
   } catch (error) {
-    if (error.code === 'ENOENT') return null
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null
     throw error
   }
 }
+/**
+ * @param {string} src
+ * @param {string} dest
+ * @param {string} sourceKey
+ */
 async function thumbState(src, dest, sourceKey) {
   const record = await readEvidence(evidencePath(dest)),
     digest = await optionalDigest(dest)
@@ -69,7 +102,15 @@ async function thumbState(src, dest, sourceKey) {
     ),
   }
 }
+/**
+ * @param {ThumbState} a
+ * @param {ThumbState} b
+ */
 const sameState = (a, b) => a.digest === b.digest && JSON.stringify(a.record) === JSON.stringify(b.record)
+/**
+ * @param {string | null} saved
+ * @param {string} target
+ */
 async function restoreExclusive(saved, target) {
   if (!saved) return
   // A direct hard link would let a later edit of the restored target mutate its history too.
@@ -85,7 +126,7 @@ async function restoreExclusive(saved, target) {
     try {
       await publishExclusive(copy, target)
     } catch (error) {
-      if (error.code !== 'EEXIST') throw error
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error
     }
   } finally {
     await fs.promises.unlink(copy).catch(() => {})
@@ -95,11 +136,12 @@ async function restoreExclusive(saved, target) {
 
 /**
  * Photos of a folder and how many still need a thumbnail.
- * @returns {Promise<{ path: string, name: string, exists: boolean, photos: number, raws: number,
- *   thumbs: number, missing: string[], samples: string[],
- *   evidence?: Array<{ source: string, sourceKey: string, thumb: string, digest: string }> }>}
+ * @param {string} folder
+ * @param {{ includeEvidence?: boolean }} [param1]
+ * @returns {Promise<FolderSurvey>}
  */
 async function surveyFolder(folder, { includeEvidence = false } = {}) {
+  /** @type {FolderSurvey} */
   const out = {
     path: folder,
     name: path.basename(folder),
@@ -146,11 +188,11 @@ async function surveyFolder(folder, { includeEvidence = false } = {}) {
           const state = await thumbState(src, thumb, key)
           await unchangedSource(src, key)
           if (state.fresh && includeEvidence)
-            out.evidence.push({
+            /** @type {ThumbEvidence[]} */ (out.evidence).push({
               source: path.resolve(src),
               sourceKey: key,
               thumb: path.resolve(thumb),
-              digest: state.digest,
+              digest: /** @type {string} */ (state.digest),
             })
           return state.fresh
         } catch (_) {
@@ -167,7 +209,11 @@ async function surveyFolder(folder, { includeEvidence = false } = {}) {
   return out
 }
 
-/** One thumbnail. */
+/**
+ * One thumbnail.
+ * @param {string} src
+ * @param {string} dest
+ */
 async function makeThumb(src, dest) {
   const identity = path.resolve(dest)
   // Stable names serialize, rather than returning another source's in-flight proxy.
@@ -180,6 +226,10 @@ async function makeThumb(src, dest) {
   }
 }
 
+/**
+ * @param {string} src
+ * @param {string} dest
+ */
 async function refreshThumb(src, dest) {
   const sourceKey = await contentFileKey(src)
   const identity = await sourceIdentity(src)
@@ -190,6 +240,7 @@ async function refreshThumb(src, dest) {
   }
   return consumeSnapshot(src, sourceKey, evidenceRoot(dest), async (frozen, sources) => {
     const sharp = getSharp()
+    /** @type {string | Buffer} */
     let input = frozen
     let rotate = null // null: follow EXIF
     if (isRaw(src)) {
@@ -288,8 +339,12 @@ async function ensureThumbnails(folder, onProgress, signal = {}) {
   let next = 0
   let done = 0
   let made = 0
+  /** @type {string[]} */
   const failed = []
   let last = 0
+  /**
+   * @param {string} current
+   */
   const report = (current) => {
     const now = Date.now()
     if (onProgress && (now - last > 150 || done === todo.length)) {
@@ -304,7 +359,7 @@ async function ensureThumbnails(folder, onProgress, signal = {}) {
         await makeThumb(path.join(folder, name), path.join(thumbDir, name.replace(/\.[^.]+$/, '') + '.jpg'))
         made++
       } catch (e) {
-        failed.push(`${name}: ${e && e.message ? e.message : e}`)
+        failed.push(`${name}: ${e && /** @type {Error} */ (e).message ? /** @type {Error} */ (e).message : e}`)
       }
       done++
       report(name)

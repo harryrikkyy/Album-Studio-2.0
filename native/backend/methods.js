@@ -32,17 +32,42 @@ const { analyzePhotos, copyPicks } = require('./lib/picks')
 const { clearStorage, storageUsage } = require('./lib/storage')
 const { listTemplates } = require('./lib/templates')
 
-/** After anything that can change how spreads look: redraw their proofs in the background. */
+/**
+ * What the helper hands every method besides its params: the way to push an event to the interface.
+ * @typedef {{ emit: (event: string, data: unknown) => unknown }} MethodContext
+ */
+/**
+ * Each method takes the params the contract gives it (the server validates them before the call) and answers with
+ * a result the server then validates too.
+ * @typedef {{
+ *   [M in import('../contracts/types').MethodName]?: (
+ *     p: import('../contracts/types').MethodParams<M>,
+ *     ctx: MethodContext,
+ *   ) => unknown
+ * }} MethodTable
+ */
+
+/**
+ * After anything that can change how spreads look: redraw their proofs in the background. What `fn` answers is an
+ * album, or an object holding one.
+ * @template {object} P
+ * @template {{ album?: import('../contracts/types').Album } & Partial<import('../contracts/types').Album>} R
+ * @param {(p: P, ctx: MethodContext) => R | Promise<R>} fn
+ * @returns {(p: P, ctx: MethodContext) => Promise<R>}
+ */
 function withProofs(fn) {
   return async (p, ctx) => {
     const result = await fn(p, ctx)
-    const album = result.album || result
-    const scope = p.ops ? require('./lib/proof_scope').proofScope(p.ops, album) : null
+    const album = /** @type {import('../contracts/types').Album} */ (result.album || result)
+    const scope = /** @type {{ ops?: unknown }} */ (p).ops
+      ? require('./lib/proof_scope').proofScope(/** @type {{ ops?: unknown }} */ (p).ops, album)
+      : null
     refreshProofs(album.path, ctx.emit, scope ? { spreads: scope } : undefined)
     return result
   }
 }
 
+/** @type {MethodTable} */
 const methods = {
   'system.ping': async (p) => ({ pong: p.n ?? null, node: process.version }),
 
@@ -78,7 +103,7 @@ const methods = {
   'templates.collections': async () => knownCollections(),
   'templates.inspect': async (p) => inspectCollections(p),
   'album.suggest': async (p) => suggestAlbum(p),
-  'album.create': withProofs((p, ctx) => createAlbum(p, ctx)),
+  'album.create': withProofs((p, ctx) => createAlbum(/** @type {Parameters<typeof createAlbum>[0]} */ (p), ctx)),
   'album.setFolders': withProofs((p, ctx) => setAlbumFolders(p, ctx)),
 
   // Edits. Each call is one undo step; the reply carries the updated album.
@@ -107,7 +132,7 @@ const methods = {
 
   // Settings › Storage: what the caches take, and clearing them (all of it can be made again).
   'storage.usage': async (p) => storageUsage(p),
-  'storage.clear': async (p) => clearStorage(p),
+  'storage.clear': async (p) => clearStorage(/** @type {Parameters<typeof clearStorage>[0]} */ (p)),
 
   // Tools › Lab naming: an order folder's sheets, and a collision-safe, undoable rename.
   'lab.list': async (p) => listSheets(p),

@@ -17,6 +17,37 @@ const { firstUsable, offPageFrames } = require('./template_check')
 const { commonShape, listTemplates, shapeOf } = require('./templates')
 const { LIMITS, pageCount, validateProject, validateOperations } = require('./project_domain')
 
+/**
+ * @typedef {import('../../contracts/types').PersistedProject} Project
+ * @typedef {import('../../contracts/types').Adjust} Adjust
+ * @typedef {import('../../contracts/types').AlbumOperation} AlbumOperation
+ * @typedef {import('../../contracts/types').SavedPhotoRef} PhotoRef
+ * @typedef {import('./album').Page} Page
+ * @typedef {import('./album').PageTemplate} PageTemplate
+ * @typedef {import('./album').IdentityRegistry} IdentityRegistry
+ * @typedef {Awaited<ReturnType<typeof listTemplates>>[number]} CatalogueTemplate
+ * @typedef {Awaited<ReturnType<typeof openAlbum>>} Model
+ * @typedef {Page & { photos: PhotoRef[] }} Spread a spread as pagesOf builds it: its photos are always a list
+ */
+/**
+ * @typedef {import('./project_lock').ProjectLease} Lease
+ */
+/**
+ * One album operation of the kind `K`, as validateOperations lets it through.
+ * @template {AlbumOperation['op']} K
+ * @typedef {Extract<AlbumOperation, { op: K }>} Op
+ */
+/**
+ * What every operation works on: the project, the album as opened, and the spreads being edited.
+ * @typedef {object} Context
+ * @property {Project} d
+ * @property {Model} model
+ * @property {Spread[]} pages
+ * @property {() => number} rng
+ * @property {import('../../contracts/types').OperationReport} report
+ * @property {() => Promise<CatalogueTemplate[]>} templates
+ */
+
 /** Workspace maps keyed by spread number: they move with their spread. */
 const PAGE_KEYED = ['pageOverlays', 'pageLayerEdits', 'pageBackgrounds']
 const HISTORY_LIMIT = 100
@@ -25,20 +56,32 @@ const histories = new Map() // canonical project file → { undo, redo, revision
 
 // ── file I/O ────────────────────────────────────────────────────────────────
 
+/**
+ * @param {string} file
+ */
 async function readProject(file) {
   const snapshot = await readProjectSnapshot(file)
   validateProject(snapshot.data)
   return snapshot
 }
 
-/** Write atomically; the version being replaced is kept as project.json.bak. */
+/**
+ * Write atomically; the version being replaced is kept as project.json.bak.
+ * @param {string} file
+ * @param {Project} data
+ * @param {string} revision
+ * @param {Lease} lease
+ */
 async function writeProject(file, data, revision, lease) {
   validateProject(data)
   data.savedAt = new Date().toISOString()
   return (await saveProject(file, data, revision, { assertOwned: () => lease.assertOwned() })).revision
 }
 
-/** The workspace object; very old projects saved it bare, at the top level (as restoreWorkspace reads it). */
+/**
+ * The workspace object; very old projects saved it bare, at the top level (as restoreWorkspace reads it).
+ * @param {Project} d
+ */
 function workspaceOf(d) {
   return d.workspace || d
 }
@@ -47,16 +90,25 @@ function workspaceOf(d) {
 
 const emptyPage = (id = newSpreadId()) => ({ id, photos: [], template: null })
 
+/**
+ * The spreads as a list; each has its id by now, as openAlbum (through prepare) gives every saved spread one.
+ * @param {Project} d
+ * @returns {Spread[]}
+ */
 function pagesOf(d) {
   const total = pageCount(d)
   const out = []
   for (let n = 1; n <= total; n++) {
     const p = (d.albumPages || {})[n] || (d.albumPages || {})[String(n)]
-    out.push(p ? { ...p, photos: [...(p.photos || [])] } : emptyPage())
+    out.push(p ? /** @type {Spread} */ ({ ...p, photos: [...(p.photos || [])] }) : emptyPage())
   }
   return out
 }
 
+/**
+ * @param {Project} d
+ * @param {Spread[]} pages
+ */
 function setPages(d, pages) {
   const list = pages.length ? pages : [emptyPage()]
   if (list.length > LIMITS.SPREADS)
@@ -65,19 +117,25 @@ function setPages(d, pages) {
     )
   d.albumPages = {}
   list.forEach((p, i) => {
+    // @ts-expect-error albumPages was assigned just above; TypeScript forgets that inside the callback
     d.albumPages[i + 1] = p
   })
   d.totalActivePages = list.length
 }
 
-/** Move the page-keyed edit maps: `to(n)` gives a spread's new number, or null to drop it. */
+/**
+ * Move the page-keyed edit maps: `to(n)` gives a spread's new number, or null to drop it.
+ * @param {Project} d
+ * @param {(n: number) => number | null} to
+ */
 function remapKeyed(d, to) {
-  const ws = workspaceOf(d)
+  const ws = /** @type {Record<string, unknown>} */ (workspaceOf(d))
   for (const key of PAGE_KEYED) {
     const old = ws[key]
     if (!old) continue
+    /** @type {Record<number, unknown>} */
     const next = {}
-    for (const [k, v] of Object.entries(old)) {
+    for (const [k, v] of Object.entries(/** @type {object} */ (old))) {
       const n = to(Number(k))
       if (n) next[n] = v
     }
@@ -85,6 +143,9 @@ function remapKeyed(d, to) {
   }
 }
 
+/**
+ * @param {Project} d
+ */
 function snapshot(d) {
   const ws = workspaceOf(d)
   return JSON.stringify({
@@ -101,6 +162,10 @@ function snapshot(d) {
   })
 }
 
+/**
+ * @param {Project} d
+ * @param {string} snap
+ */
 function restore(d, snap) {
   const s = JSON.parse(snap)
   d.albumPages = s.albumPages
@@ -119,18 +184,31 @@ function restore(d, snap) {
 
 // ── operations ──────────────────────────────────────────────────────────────
 
+/**
+ * @param {Model} model
+ * @param {string} id
+ */
 function photoEntry(model, id) {
   const p = model.photos[id]
   if (!p) throw new Error(`That photo isn't in this album's folders any more (${id}).`)
   return { id, url: 'file://' + p.thumb, orient: p.orient || 'h' }
 }
 
+/**
+ * @param {CatalogueTemplate} t
+ * @param {PageTemplate | null} [previous]
+ */
 function templateEntry(t, previous) {
+  /** @type {PageTemplate} */
   const e = { id: t.id, name: t.name, h: t.h, v: t.v, url: t.preview ? 'file://' + t.preview : '' }
   if (previous && previous.id === t.id && previous.folderId) e.folderId = previous.folderId
   return e
 }
 
+/**
+ * @param {unknown[]} pages
+ * @param {number} n
+ */
 function checkSpread(pages, n) {
   if (!Number.isInteger(n) || n < 1 || n > pages.length)
     throw new Error(`There is no spread ${n} (the album has ${pages.length}).`)
@@ -140,6 +218,15 @@ function checkSpread(pages, n) {
  * A template for `h` landscape and `v` portrait photos in the album's page `shape`, picked at
  * random (`rng`) from the same collection as `like` when it has one, skipping templates with a
  * frame parked off the page (its photo wouldn't show). Null when the catalogue has none.
+ * @param {CatalogueTemplate[]} catalogue
+ * @param {{
+ *   h: number,
+ *   v: number,
+ *   like?: CatalogueTemplate | null,
+ *   except?: string | null,
+ *   rng: () => number,
+ *   shape?: number | null,
+ * }} param1
  */
 async function pickFitting(catalogue, { h, v, like, except, rng, shape }) {
   const choices = catalogue.filter(
@@ -160,6 +247,7 @@ async function pickFitting(catalogue, { h, v, like, except, rng, shape }) {
 /**
  * The album's page shape: the one most of its spreads' templates have, else the one most of its
  * collections' templates have (a new album). Null when no size is known.
+ * @param {Context} ctx
  */
 async function albumShape(ctx) {
   const catalogue = await ctx.templates()
@@ -168,7 +256,12 @@ async function albumShape(ctx) {
   return commonShape(used, catalogue) ?? commonShape(catalogue)
 }
 
-/** Remove a photo from every spread except `keep`. */
+/**
+ * Remove a photo from every spread except `keep`.
+ * @param {Spread[]} pages
+ * @param {string} id
+ * @param {number} keep
+ */
 function removeEverywhere(pages, id, keep) {
   pages.forEach((p, i) => {
     if (i + 1 !== keep) p.photos = p.photos.filter((x) => x.id !== id)
@@ -176,7 +269,11 @@ function removeEverywhere(pages, id, keep) {
 }
 
 const OPS = {
-  /** The spread's photos, in order (slots fill by orientation, in this order). */
+  /**
+   * The spread's photos, in order (slots fill by orientation, in this order).
+   * @param {Context} ctx
+   * @param {Op<'setPhotos'>} param1
+   */
   setPhotos(ctx, { n, photoIds }) {
     checkSpread(ctx.pages, n)
     ctx.pages[n - 1].photos = (photoIds || []).map((id) => photoEntry(ctx.model, id))
@@ -185,19 +282,25 @@ const OPS = {
   /**
    * Put photos on a spread at `index` (or the end), in the order given. They move off any other
    * spread unless `copy` is set (a photo may appear on several spreads, as in the Electron app).
+   * @param {Context} ctx
+   * @param {{ n: number, id?: string, ids?: string[], index?: number, copy?: boolean }} param1
    */
   addPhoto(ctx, { n, id, ids, index, copy }) {
     checkSpread(ctx.pages, n)
-    const list = ids || [id]
+    const list = /** @type {string[]} */ (ids || [id])
     const entries = list.map((x) => photoEntry(ctx.model, x))
     if (!copy) for (const x of list) removeEverywhere(ctx.pages, x, n)
     const rest = ctx.pages[n - 1].photos.filter((p) => !list.includes(p.id))
-    const at = Number.isInteger(index) ? Math.max(0, Math.min(rest.length, index)) : rest.length
+    const at = Number.isInteger(index) ? Math.max(0, Math.min(rest.length, /** @type {number} */ (index))) : rest.length
     rest.splice(at, 0, ...entries)
     ctx.pages[n - 1].photos = rest
   },
 
-  /** Two photos of one spread trade places (and so frames, when they lie the same way). */
+  /**
+   * Two photos of one spread trade places (and so frames, when they lie the same way).
+   * @param {Context} ctx
+   * @param {Op<'swapPhotos'>} param1
+   */
   swapPhotos(ctx, { n, a, b }) {
     checkSpread(ctx.pages, n)
     const list = ctx.pages[n - 1].photos
@@ -207,7 +310,11 @@ const OPS = {
     ;[list[i], list[j]] = [list[j], list[i]]
   },
 
-  /** Move a photo within its spread (photos fill frames of their orientation in this order). */
+  /**
+   * Move a photo within its spread (photos fill frames of their orientation in this order).
+   * @param {Context} ctx
+   * @param {Op<'movePhoto'>} param1
+   */
   movePhoto(ctx, { n, id, index }) {
     checkSpread(ctx.pages, n)
     const list = ctx.pages[n - 1].photos
@@ -217,6 +324,10 @@ const OPS = {
     list.splice(Math.max(0, Math.min(list.length, index)), 0, entry)
   },
 
+  /**
+   * @param {Context} ctx
+   * @param {Op<'removePhoto'>} param1
+   */
   removePhoto(ctx, { n, id }) {
     checkSpread(ctx.pages, n)
     ctx.pages[n - 1].photos = ctx.pages[n - 1].photos.filter((x) => x.id !== id)
@@ -225,6 +336,8 @@ const OPS = {
   /**
    * `newId` takes `oldId`'s place on spread n. If `newId` was on another spread, `oldId` takes its
    * place there (a swap); otherwise `oldId` goes back to the unused photos.
+   * @param {Context} ctx
+   * @param {Op<'replacePhoto'>} param1
    */
   replacePhoto(ctx, { n, oldId, newId }) {
     checkSpread(ctx.pages, n)
@@ -243,6 +356,10 @@ const OPS = {
     if (dup >= 0 && dup !== i) here.splice(dup, 1)
   },
 
+  /**
+   * @param {Context} ctx
+   * @param {Op<'setTemplate'>} param1
+   */
   async setTemplate(ctx, { n, templateId }) {
     checkSpread(ctx.pages, n)
     const t = (await ctx.templates()).find((x) => x.id === templateId)
@@ -254,6 +371,8 @@ const OPS = {
    * Give the spread a template with exactly its photos' frames, when its own doesn't fit. Picks at
    * random among the fitting ones, from the current template's collection when it has any. With
    * `another`, always changes to a different fitting template ("Shuffle").
+   * @param {Context} ctx
+   * @param {Op<'fitTemplate'>} param1
    */
   async fitTemplate(ctx, { n, another }) {
     checkSpread(ctx.pages, n)
@@ -286,6 +405,8 @@ const OPS = {
    * Turn photos by `by` degrees, clockwise (90, 180 or 270; -90 turns left), on top of any turn
    * they have: everywhere they appear, in previews and print sheets. Kept as the Electron app does
    * (workspace.imageRotations); a quarter turn swaps landscape and portrait on every spread.
+   * @param {Context} ctx
+   * @param {Op<'rotatePhotos'>} param1
    */
   rotatePhotos(ctx, { ids, by }) {
     const turn = (((Number(by) || 0) % 360) + 360) % 360
@@ -310,10 +431,20 @@ const OPS = {
    * across what is cropped (1 = its right/bottom edge); no values (or 1, 0, 0) fits it again.
    * Kept as the Electron app does (workspace.imagePlacements, per photo), so it applies wherever the
    * photo appears, in previews and print sheets.
+   * @param {Context} ctx
+   * @param {Op<'placePhoto'>} param1
    */
   placePhoto(ctx, { id, scale, ox, oy }) {
     if (!ctx.model.photos[id]) throw new Error(`That photo isn't in this album's folders any more (${id}).`)
+    /**
+     * @param {unknown} v
+     * @param {number} lo
+     * @param {number} hi
+     */
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0))
+    /**
+     * @param {number} v
+     */
     const round = (v) => Math.round(v * 1000) / 1000
     const p = { scale: round(clamp(scale ?? 1, 1, 5)), ox: round(clamp(ox, -1, 1)), oy: round(clamp(oy, -1, 1)) }
     const ws = workspaceOf(ctx.d)
@@ -326,9 +457,12 @@ const OPS = {
    * A photo's colour: sliders in [-100, 100] (exposure, contrast, saturation, warmth, tint, fade,
    * clarity, sharpen, blur, vignette) and `bw`; all zero / missing restores it. Kept as the Electron
    * app does (workspace.imageAdjustments, per photo): previews apply it, print sheets bake it in.
+   * @param {Context} ctx
+   * @param {Op<'adjustPhoto'>} param1
    */
   adjustPhoto(ctx, { id, adjust }) {
     if (!ctx.model.photos[id]) throw new Error(`That photo isn't in this album's folders any more (${id}).`)
+    /** @type {Array<Exclude<keyof Adjust, 'bw'>>} */
     const SLIDERS = [
       'exposure',
       'contrast',
@@ -341,6 +475,7 @@ const OPS = {
       'blur',
       'vignette',
     ]
+    /** @type {Adjust} */
     const a = {}
     for (const k of SLIDERS) {
       const v = Math.round(Math.max(-100, Math.min(100, Number((adjust || {})[k]) || 0)))
@@ -353,7 +488,11 @@ const OPS = {
     else delete all[id]
   },
 
-  /** Where print sheets are saved (the JPEG folders and the PDF go next to it). */
+  /**
+   * Where print sheets are saved (the JPEG folders and the PDF go next to it).
+   * @param {Context} ctx
+   * @param {Op<'setOutputFolder'>} param1
+   */
   setOutputFolder(ctx, { folder }) {
     if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw new Error('Choose a folder for the print sheets.')
     workspaceOf(ctx.d).outputToken = folder
@@ -362,6 +501,8 @@ const OPS = {
   /**
    * The album's photo folders, in order. Photos of a folder taken away stay on their spreads
    * (shown as missing) until they are replaced, so nothing is lost if it was a mistake.
+   * @param {Context} ctx
+   * @param {Op<'setPhotoFolders'>} param1
    */
   setPhotoFolders(ctx, { folders }) {
     if (
@@ -374,7 +515,11 @@ const OPS = {
     workspaceOf(ctx.d).imageTokens = [...new Set(folders)]
   },
 
-  /** The template collections the album draws from. */
+  /**
+   * The template collections the album draws from.
+   * @param {Context} ctx
+   * @param {Op<'setCollections'>} param1
+   */
   setCollections(ctx, { collections }) {
     if (!Array.isArray(collections) || !collections.every((f) => typeof f === 'string' && path.isAbsolute(f))) {
       throw new Error('Choose template collection folders.')
@@ -382,7 +527,11 @@ const OPS = {
     workspaceOf(ctx.d).templateTokens = [...new Set(collections)]
   },
 
-  /** Relinking is explicit: a new folder list alone cannot claim an old folder's assets. */
+  /**
+   * Relinking is explicit: a new folder list alone cannot claim an old folder's assets.
+   * @param {Context} ctx
+   * @param {Op<'relinkFolder'>} param1
+   */
   relinkFolder(ctx, { kind, from, to }) {
     if (!['photo', 'template'].includes(kind) || !path.isAbsolute(from || '') || !path.isAbsolute(to || ''))
       throw new Error('Choose the old and new source folders to relink.')
@@ -390,23 +539,35 @@ const OPS = {
     const key = kind === 'photo' ? 'imageTokens' : 'templateTokens'
     if (!(ws[key] || []).includes(from)) throw new Error('That source folder is not in this album.')
     relinkRoot(ctx.d, kind, from, to)
-    ws[key] = [...new Set(ws[key].map((folder) => (folder === from ? to : folder)))]
+    ws[key] = [...new Set(/** @type {string[]} */ (ws[key]).map((folder) => (folder === from ? to : folder)))]
   },
 
+  /**
+   * @param {Context} ctx
+   * @param {Op<'clearSpread'>} param1
+   */
   clearSpread(ctx, { n }) {
     checkSpread(ctx.pages, n)
     ctx.pages[n - 1] = emptyPage(ctx.pages[n - 1].id)
-    const ws = workspaceOf(ctx.d)
+    const ws = /** @type {Record<string, Record<number, unknown> | undefined>} */ (workspaceOf(ctx.d))
     for (const key of PAGE_KEYED) if (ws[key]) delete ws[key][n]
   },
 
-  /** A new empty spread at position `at` (1 … N+1). */
+  /**
+   * A new empty spread at position `at` (1 … N+1).
+   * @param {Context} ctx
+   * @param {Op<'insertSpread'>} param1
+   */
   insertSpread(ctx, { at }) {
     const pos = Math.max(1, Math.min(ctx.pages.length + 1, Number(at) || ctx.pages.length + 1))
     ctx.pages.splice(pos - 1, 0, emptyPage())
     remapKeyed(ctx.d, (k) => (k >= pos ? k + 1 : k))
   },
 
+  /**
+   * @param {Context} ctx
+   * @param {Op<'removeSpread'>} param1
+   */
   removeSpread(ctx, { n }) {
     checkSpread(ctx.pages, n)
     if (ctx.pages.length === 1) {
@@ -418,6 +579,10 @@ const OPS = {
     remapKeyed(ctx.d, (k) => (k === n ? null : k > n ? k - 1 : k))
   },
 
+  /**
+   * @param {Context} ctx
+   * @param {Op<'moveSpread'>} param1
+   */
   moveSpread(ctx, { from, to }) {
     checkSpread(ctx.pages, from)
     checkSpread(ctx.pages, to)
@@ -432,7 +597,11 @@ const OPS = {
     })
   },
 
-  /** Re-plan the whole album from all its photos (undoable as one step). */
+  /**
+   * Re-plan the whole album from all its photos (undoable as one step).
+   * @param {Context} ctx
+   * @param {Op<'autoFill'>} opts
+   */
   async autoFill(ctx, opts) {
     if (
       (ctx.model.identityConflicts || []).some((c) =>
@@ -445,13 +614,20 @@ const OPS = {
           'all saved IDs and edits were preserved.',
       )
     // `ids`: only these photos (Best picks); otherwise every photo of the album.
-    const ids = Array.isArray(opts && opts.ids) ? ctx.model.pool.filter((id) => opts.ids.includes(id)) : ctx.model.pool
-    const photos = ids.map((id) => ctx.model.photos[id]).filter(Boolean)
+    const ids = Array.isArray(opts && opts.ids)
+      ? ctx.model.pool.filter((/** @type {string} */ id) => /** @type {string[]} */ (opts.ids).includes(id))
+      : ctx.model.pool
+    const photos = ids.map((/** @type {string} */ id) => ctx.model.photos[id]).filter(Boolean)
     const catalogue = await ctx.templates()
     // One page shape for the whole album: the one it has now (or its collections mostly have).
     const shape = await albumShape(ctx)
     const sameShape = catalogue.filter((t) => !shape || !shapeOf(t) || shapeOf(t) === shape)
-    const planned = await planAlbum(photos, sameShape, opts || {}, ctx.rng)
+    const planned = await planAlbum(
+      photos,
+      sameShape,
+      /** @type {Parameters<typeof planAlbum>[2]} */ (opts || {}),
+      ctx.rng,
+    )
     // A template with a frame parked off the page would hide a photo: swap it for another that
     // fits (checked a few at a time; each template is read once, then cached).
     const pages = planned.pages.filter((p) => p.template)
@@ -493,7 +669,10 @@ const OPS = {
 /**
  * Hold one canonical project lease for the complete operation, including migration/readback.
  * A job passes its existing capability; nested migration must not queue behind its caller.
- * @param {{ lease?: Awaited<ReturnType<typeof acquireProjectLease>>, kind?: string }} [options]
+ * @template T
+ * @param {string} albumPath
+ * @param {(held: { file: string, folder: string, lease: Lease }) => Promise<T>} work
+ * @param {{ lease?: Lease, kind?: string }} [options]
  */
 async function withProjectLease(albumPath, work, options = {}) {
   const { lease: provided, kind = 'edit' } = options
@@ -503,12 +682,12 @@ async function withProjectLease(albumPath, work, options = {}) {
   try {
     await readProject(location.file)
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error
   }
   const run = async () => {
     if (provided && provided.file !== location.file) throw new Error('The project lease belongs to another album.')
     if (!provided) require('./jobs').assertProjectIdle(location.file, location.folder)
-    const lease = provided || (await acquireProjectLease(location, { kind }))
+    const lease = provided || /** @type {Lease} */ (await acquireProjectLease(location, { kind }))
     let result, failure
     try {
       await lease.assertOwned()
@@ -516,24 +695,29 @@ async function withProjectLease(albumPath, work, options = {}) {
       await readProject(location.file)
       result = await work({ ...location, lease })
     } catch (error) {
-      failure = error
+      failure = /** @type {Error & { releaseError?: unknown }} */ (error)
     }
     if (!provided) {
       try {
         await lease.release()
       } catch (release) {
         if (failure) {
-          failure.message += ` Project lease release also failed: ${release.message}`
+          failure.message += ` Project lease release also failed: ${/** @type {Error} */ (release).message}`
           failure.releaseError = release
         } else failure = release
       }
     }
     if (failure) throw failure
-    return result
+    // The work finished without failing, so its result was set.
+    return /** @type {Awaited<T>} */ (result)
   }
   return provided ? run() : serializeProject(location.file, run)
 }
 
+/**
+ * @param {string} file
+ * @param {string} [revision]
+ */
 function historyOf(file, revision) {
   if (!histories.has(file)) histories.set(file, { undo: [], redo: [], revision: null })
   const h = histories.get(file)
@@ -570,12 +754,15 @@ async function updateAlbum({ album: albumPath, ops }, opts = {}) {
       rng: opts.rng || Math.random,
       report: {},
       templates: async () =>
-        (templates ??= await listTemplates(workspaceOf(d).templateTokens, workspaceOf(d).identity)),
+        (templates ??= await listTemplates(
+          workspaceOf(d).templateTokens,
+          /** @type {IdentityRegistry | undefined} */ (workspaceOf(d).identity),
+        )),
     }
     for (const o of ops) {
-      const fn = Object.prototype.hasOwnProperty.call(OPS, o.op) ? OPS[o.op] : null
+      const fn = Object.prototype.hasOwnProperty.call(OPS, o.op) ? OPS[/** @type {keyof typeof OPS} */ (o.op)] : null
       if (!fn) throw new Error(`unknown album operation \`${o.op}\``)
-      await fn(ctx, o)
+      await /** @type {(ctx: Context, op: unknown) => unknown} */ (fn)(ctx, o)
       if (['setPhotoFolders', 'setCollections', 'relinkFolder'].includes(o.op)) {
         setPages(d, ctx.pages)
         ctx.model = await openAlbum({ path: file }, { data: d })
@@ -598,11 +785,19 @@ async function updateAlbum({ album: albumPath, ops }, opts = {}) {
   })
 }
 
+/**
+ * @param {string} file
+ */
 function historyState(file) {
   const h = historyOf(file)
   return { canUndo: h.undo.length > 0, canRedo: h.redo.length > 0 }
 }
 
+/**
+ * @param {string} albumPath
+ * @param {'undo' | 'redo'} from
+ * @param {'undo' | 'redo'} to
+ */
 async function step(albumPath, from, to) {
   return withProjectLease(albumPath, async ({ file, lease }) => {
     const { data: d, revision } = await readProject(file)
@@ -620,14 +815,19 @@ async function step(albumPath, from, to) {
   })
 }
 
-/** Used by render/export before numbering can change: migration is one atomic project save. */
+/**
+ * Used by render/export before numbering can change: migration is one atomic project save.
+ * @param {Project} data
+ * @param {string} file
+ * @param {string} folder
+ */
 async function prepare(data, file, folder) {
   const model = await openAlbum({ path: file }, { data })
   await require('./sheets').adoptLegacySheets(data, folder)
   return model
 }
 
-/** @param {{ album: string }} p @param {{ lease?: Awaited<ReturnType<typeof acquireProjectLease>> }} [options] */
+/** @param {{ album: string }} p @param {{ lease?: Lease }} [options] */
 async function migrateAlbum({ album: albumPath }, { lease } = {}) {
   if (!albumPath) throw new Error('missing `album`')
   return withProjectLease(
@@ -647,7 +847,13 @@ async function migrateAlbum({ album: albumPath }, { lease } = {}) {
   )
 }
 
+/**
+ * @param {{ album: string }} param0
+ */
 const undo = ({ album }) => step(album, 'undo', 'redo')
+/**
+ * @param {{ album: string }} param0
+ */
 const redo = ({ album }) => step(album, 'redo', 'undo')
 
 module.exports = { updateAlbum, undo, redo, migrateAlbum, withProjectLease }

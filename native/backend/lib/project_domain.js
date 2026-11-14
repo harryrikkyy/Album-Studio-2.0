@@ -3,6 +3,11 @@
 'use strict'
 const path = require('path')
 /** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
+/**
+ * Parsed JSON these checks have not accepted yet: any member may be missing or of the wrong kind.
+ * @typedef {{ [key: string]: any }} Unchecked
+ */
+/** @typedef {(target: Unchecked, key: string, value: unknown) => void} SetField a pending legacy normalization */
 const LIMITS = Object.freeze({
   SPREADS: 10000,
   PHOTOS_PER_SPREAD: 1000,
@@ -53,6 +58,10 @@ const OP_NAMES = Object.freeze([
   'moveSpread',
   'autoFill',
 ])
+/**
+ * @param {string} field
+ * @param {string} detail
+ */
 function invalid(field, detail, code = 'PROJECT_INVALID') {
   /** @type {RecoverableError} */
   const error = new Error(
@@ -63,6 +72,11 @@ function invalid(field, detail, code = 'PROJECT_INVALID') {
   error.field = field
   return error
 }
+/**
+ * @template T
+ * @param {T} value
+ * @param {string} field
+ */
 function object(value, field) {
   if (
     !value ||
@@ -73,6 +87,12 @@ function object(value, field) {
     throw invalid(field, 'expected an object')
   return value
 }
+/**
+ * @param {unknown} value
+ * @param {string} field
+ * @param {number} minimum
+ * @param {number} maximum
+ */
 function integer(value, field, minimum, maximum, legacy = false) {
   const number = legacy && typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
   if (typeof number !== 'number' || !Number.isSafeInteger(number) || number < minimum || number > maximum)
@@ -83,40 +103,72 @@ function integer(value, field, minimum, maximum, legacy = false) {
     )
   return number
 }
-/** @param {number} [maximum] */
+/**
+ * @param {unknown} value
+ * @param {string} field
+ * @param {number} [maximum]
+ */
 function string(value, field, maximum = LIMITS.STRING_LENGTH) {
   if (typeof value !== 'string' || !value.length || value.length > maximum || value.includes('\0'))
     throw invalid(field, `expected a nonempty string within the ${maximum}-character limit`)
   return value
 }
+/**
+ * @param {unknown} value
+ * @param {string} field
+ */
 function identifier(value, field) {
   string(value, field, LIMITS.ID_LENGTH)
-  if (Object.prototype.hasOwnProperty.call(Object.prototype, value) || value === 'prototype')
+  if (Object.prototype.hasOwnProperty.call(Object.prototype, /** @type {string} */ (value)) || value === 'prototype')
     throw invalid(field, 'reserved object member is not an asset identity')
   return value
 }
+/**
+ * @param {unknown} value
+ * @param {string} field
+ */
 function absolute(value, field) {
   string(value, field)
-  if (!path.isAbsolute(value)) throw invalid(field, 'expected an absolute source/output path')
+  if (!path.isAbsolute(/** @type {string} */ (value))) throw invalid(field, 'expected an absolute source/output path')
   return value
 }
+/**
+ * @param {unknown} value
+ * @param {string} field
+ * @param {number} maximum
+ */
 function array(value, field, maximum) {
   if (!Array.isArray(value)) throw invalid(field, 'expected an array')
   if (value.length > maximum) throw invalid(field, `exceeds the supported ${maximum}-item limit`, 'PROJECT_LIMIT')
   return value
 }
+/**
+ * @param {Record<string, unknown>} value
+ * @param {string} field
+ */
 function map(value, field) {
   object(value, field)
   if (Object.keys(value).length > LIMITS.MAP_ENTRIES)
     throw invalid(field, `exceeds the supported ${LIMITS.MAP_ENTRIES}-entry limit`, 'PROJECT_LIMIT')
   return value
 }
+/**
+ * @param {unknown} value
+ * @param {string} field
+ */
 function folders(value, field) {
   array(value, field, LIMITS.FOLDERS).forEach((entry, i) => absolute(entry, `${field}[${i}]`))
 }
+/**
+ * @param {unknown} value
+ * @param {string} field
+ */
 function finite(value, field) {
   if (typeof value !== 'number' || !Number.isFinite(value)) throw invalid(field, 'expected a finite number')
 }
+/**
+ * @param {Unchecked} workspace
+ */
 function edits(workspace) {
   for (const [id, value] of Object.entries(workspace.imageRotations || {})) finite(value, `imageRotations.${id}`)
   for (const key of ['imagePlacements', 'imageAdjustments'])
@@ -131,6 +183,9 @@ function edits(workspace) {
         throw invalid(`${key}.${id}.bw`, 'expected a boolean')
     }
 }
+/**
+ * @param {Unchecked} identity
+ */
 function validateIdentity(identity) {
   object(identity, 'identity')
   if (integer(identity.version, 'identity.version', 1, Number.MAX_SAFE_INTEGER, true) !== 1)
@@ -176,6 +231,11 @@ function validateIdentity(identity) {
   return identity
 }
 
+/**
+ * @param {Unchecked} page
+ * @param {string} key
+ * @param {Set<string>} spreadIds
+ */
 function checkSpreadId(page, key, spreadIds) {
   if (page.id === undefined || page.id === null || page.id === '') return
   if (
@@ -187,6 +247,10 @@ function checkSpreadId(page, key, spreadIds) {
     throw invalid(`albumPages.${key}.id`, 'invalid or duplicate spread identity')
   spreadIds.add(page.id)
 }
+/**
+ * @param {Unchecked} photo
+ * @param {string} field
+ */
 function checkPagePhoto(photo, field) {
   object(photo, field)
   identifier(photo.id, `${field}.id`)
@@ -194,6 +258,11 @@ function checkPagePhoto(photo, field) {
     throw invalid(`${field}.orient`, 'expected h or v')
   if (photo.url !== undefined && photo.url !== '') string(photo.url, `${field}.url`)
 }
+/**
+ * @param {Unchecked} template
+ * @param {string} key
+ * @param {SetField} set
+ */
 function checkPageTemplate(template, key, set) {
   object(template, `albumPages.${key}.template`)
   identifier(template.id, `albumPages.${key}.template.id`)
@@ -205,7 +274,13 @@ function checkPageTemplate(template, key, set) {
         integer(template[field], `albumPages.${key}.template.${field}`, 0, LIMITS.PHOTOS_PER_SPREAD, true),
       )
 }
-/** One spread's rules, in order; `tally` carries what spreads share: the last page, references and ids. */
+/**
+ * One spread's rules, in order; `tally` carries what spreads share: the last page, references and ids.
+ * @param {string} key
+ * @param {Unchecked} pages
+ * @param {{ highest: number, references: number, spreadIds: Set<string> }} tally
+ * @param {SetField} set
+ */
 function inspectPage(key, pages, tally, set) {
   if (!/^[1-9]\d*$/.test(key)) throw invalid(`albumPages.${key}`, 'expected a positive page-number key')
   tally.highest = Math.max(tally.highest, integer(Number(key), `albumPages.${key}`, 1, LIMITS.SPREADS))
@@ -224,6 +299,10 @@ function inspectPage(key, pages, tally, set) {
   if (page.template != null) checkPageTemplate(page.template, key, set)
   if (page.photos == null) set(page, 'photos', photos)
 }
+/**
+ * @param {Unchecked} workspace
+ * @param {SetField} set
+ */
 function inspectWorkspace(workspace, set) {
   for (const key of FOLDERS) if (workspace[key] != null) folders(workspace[key], key)
   if (workspace.outputToken != null) absolute(workspace.outputToken, 'outputToken')
@@ -235,7 +314,10 @@ function inspectWorkspace(workspace, set) {
   }
 }
 
-/** Accept legacy version-zero/missing and explicit digit strings; future versions are refused. */
+/**
+ * Accept legacy version-zero/missing and explicit digit strings; future versions are refused.
+ * @param {Unchecked} data
+ */
 function inspectProject(data) {
   object(data, 'root')
   const version = data.version === undefined ? 0 : integer(data.version, 'version', 0, Number.MAX_SAFE_INTEGER, true)
@@ -245,8 +327,8 @@ function inspectProject(data) {
       `version ${version} requires a newer Album Studio; this reader supports version 1`,
       'PROJECT_VERSION_UNSUPPORTED',
     )
-  const pending = [],
-    set = (target, key, value) => {
+  const pending = /** @type {Array<[Unchecked, string, unknown]>} */ ([]),
+    set = (/** @type {Unchecked} */ target, /** @type {string} */ key, /** @type {unknown} */ value) => {
       if (target[key] !== value) pending.push([target, key, value])
     }
   const workspace = data.workspace === undefined ? data : object(data.workspace, 'workspace')
@@ -272,19 +354,31 @@ function inspectProject(data) {
   if (data.albumPages === undefined) set(data, 'albumPages', pages)
   return { data, workspace, total, pending }
 }
+/**
+ * @param {Unchecked} data
+ */
 function validateProject(data) {
   inspectProject(data)
   return data
 }
+/**
+ * @param {Unchecked} data
+ */
 function migrateProject(data) {
   const inspected = inspectProject(data)
   for (const [target, key, value] of inspected.pending) target[key] = value
   return data
 }
+/**
+ * @param {Unchecked} data
+ */
 function pageCount(data) {
   return inspectProject(data).total
 }
 
+/**
+ * @param {Unchecked} operation
+ */
 function checkOperationPlace(operation) {
   for (const field of ['n', 'at'])
     if (operation[field] !== undefined)
@@ -299,7 +393,10 @@ function checkOperationPlace(operation) {
   if (operation.index !== undefined)
     integer(operation.index, `operation ${operation.op}.index`, 0, LIMITS.PHOTOS_PER_SPREAD)
 }
-/** Checks the operation's lists of photos and returns how many ids they name. */
+/**
+ * Checks the operation's lists of photos and returns how many ids they name.
+ * @param {Unchecked} operation
+ */
 function checkOperationIds(operation) {
   let count = 0
   for (const field of ['photoIds', 'ids'])
@@ -313,12 +410,18 @@ function checkOperationIds(operation) {
     }
   return count
 }
+/**
+ * @param {Unchecked} operation
+ */
 function checkOperationNames(operation) {
   if (operation.op === 'setPhotos' && operation.photoIds === undefined)
     throw invalid('operation setPhotos.photoIds', 'expected an array')
   for (const field of ['id', 'oldId', 'newId', 'templateId', 'a', 'b'])
     if (operation[field] !== undefined) identifier(operation[field], `operation ${operation.op}.${field}`)
 }
+/**
+ * @param {Unchecked} operation
+ */
 function checkOperationFolders(operation) {
   if (operation.op === 'setPhotoFolders') folders(operation.folders, 'operation setPhotoFolders.folders')
   if (operation.op === 'setCollections') folders(operation.collections, 'operation setCollections.collections')
@@ -331,6 +434,9 @@ function checkOperationFolders(operation) {
     absolute(operation.folder, 'operation setOutputFolder.folder')
   }
 }
+/**
+ * @param {Unchecked} operation
+ */
 function checkOperationValues(operation) {
   if (operation.op === 'autoFill') {
     for (const field of ['desiredSheets', 'min', 'max'])
@@ -349,6 +455,9 @@ function checkOperationValues(operation) {
     edits({ imageAdjustments: { chosen: operation.adjust } })
   }
 }
+/**
+ * @param {Unchecked[]} ops
+ */
 function validateOperations(ops) {
   array(ops, 'operations', LIMITS.OPERATIONS)
   if (!ops.length) throw invalid('operations', 'choose at least one operation')
@@ -371,6 +480,9 @@ function validateOperations(ops) {
     )
   return ops
 }
+/**
+ * @param {Unchecked} params
+ */
 function validateCreateInput(params) {
   object(params, 'creation request')
   if (params.photoFolders !== undefined) folders(params.photoFolders, 'photoFolders')

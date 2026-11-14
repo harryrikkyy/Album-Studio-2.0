@@ -13,6 +13,33 @@ const fs = require('fs')
 const path = require('path')
 const { PhotoCraftSession } = require('./photocraft')
 
+/**
+ * @typedef {import('ag-psd').Layer} Layer
+ * @typedef {import('../../contracts/types').SavedAdjust} SavedAdjust
+ * @typedef {{
+ *   id: number,
+ *   name?: string,
+ *   bounds?: number[],
+ *   children?: EngineLayer[],
+ *   layers?: EngineLayer[],
+ * }} EngineLayer
+ *   a layer as the engine's doc.inspect lists it (the fields read here)
+ * @typedef {import('../../../src/shared/domain').LayerEdit & {
+ *   textStyle?: { sizePx?: any, color?: unknown, font?: unknown },
+ * }} LayerOverride  one layer's override as the spread editor saved it; `textStyle` is still unchecked JSON
+ * @typedef {{
+ *   ag: Layer,
+ *   layer: EngineLayer,
+ *   id: number,
+ *   isText: boolean,
+ *   step: (what: string, fn: () => Promise<unknown>) => Promise<void>,
+ *   warnings: string[],
+ *   ppi: number,
+ * }} EditTarget  the layer an override applies to, in both listings, and how to report a step that fails
+ * @typedef {NonNullable<ReturnType<typeof import('../../../src/overlay_render').resolveTextLayout>>} TextLayout
+ */
+
+/** @type {typeof import('ag-psd') | null} */
 let agpsd = null
 function getAgPsd() {
   if (agpsd) return agpsd
@@ -20,9 +47,9 @@ function getAgPsd() {
   agpsd.initializeCanvas((w, h) => ({
     width: w,
     height: h,
-    // @ts-expect-error ag-psd's types want a full 2D context; it calls only createImageData here.
     getContext: () => ({
-      createImageData: (a, b) => ({
+      // @ts-expect-error ag-psd's types want a full 2D context; it calls only createImageData here.
+      createImageData: (/** @type {number} */ a, /** @type {number} */ b) => ({
         width: a,
         height: b,
         data: new Uint8ClampedArray(a * b * 4),
@@ -33,13 +60,19 @@ function getAgPsd() {
   return agpsd
 }
 
-const msg = (e) => (e && e.message ? e.message : String(e))
+/**
+ * @param {unknown} e
+ */
+const msg = (e) => (e && /** @type {Error} */ (e).message ? /** @type {Error} */ (e).message : String(e))
 
 /**
  * The template's layers by the ids the Electron editor stored its overrides under: the index path
  * in the PSD's own (bottom-to-top) order, "0/2/1". The engine lists layers top to bottom, so each
  * level is reversed to line the two up; names are compared, and a mismatch (a re-authored
  * template) is skipped rather than applied to the wrong layer.
+ * @param {Layer[]} agNodes
+ * @param {EngineLayer[] | undefined} pcLayers
+ * @param {Map<string, { ag: Layer, pc: EngineLayer | null }>} [out]
  */
 function pairLayers(agNodes, pcLayers, prefix = '', out = new Map()) {
   const engine = [...(pcLayers || [])].reverse()
@@ -52,12 +85,18 @@ function pairLayers(agNodes, pcLayers, prefix = '', out = new Map()) {
   return out
 }
 
-/** The template's layer records (no pixels), with a text layer's copy, style and transform. */
+/**
+ * The template's layer records (no pixels), with a text layer's copy, style and transform.
+ * @param {string} psdPath
+ */
 async function templateOutline(psdPath) {
   const buf = await fs.promises.readFile(psdPath)
   return getAgPsd().readPsd(buf, { skipLayerImageData: true, skipCompositeImageData: true, skipThumbnail: true })
 }
 
+/**
+ * @param {Layer} n
+ */
 function agBox(n) {
   let x0 = n.left || 0,
     y0 = n.top || 0,
@@ -72,11 +111,21 @@ function agBox(n) {
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 }
 
+/**
+ * @param {PhotoCraftSession} pc
+ * @param {EditTarget} param1
+ * @param {LayerOverride} edit
+ */
 async function applyVisibility(pc, { ag, id, step }, edit) {
   if (edit.hidden === undefined || edit.hidden === !!ag.hidden) return
   await step('show or hide it', () => pc.run('layer.setProps', { layer: id, visible: !edit.hidden }))
 }
 
+/**
+ * @param {PhotoCraftSession} pc
+ * @param {EditTarget} param1
+ * @param {LayerOverride} edit
+ */
 async function applyOpacity(pc, { ag, id, step }, edit) {
   if (edit.opacity === undefined) return
   const opacity = typeof ag.opacity === 'number' ? ag.opacity : 1
@@ -85,7 +134,11 @@ async function applyOpacity(pc, { ag, id, step }, edit) {
   }
 }
 
-/** The style fields an edit can set: a size above 0, and a colour written as #rrggbb. */
+/**
+ * The style fields an edit can set: a size above 0, and a colour written as #rrggbb.
+ * @param {NonNullable<LayerOverride['textStyle']>} st
+ * @param {number} ppi
+ */
 function styleParams(st, ppi) {
   const style = {}
   if (st.sizePx > 0) style.size = +((st.sizePx * 72) / ppi).toFixed(3)
@@ -93,11 +146,18 @@ function styleParams(st, ppi) {
   return style
 }
 
+/**
+ * @param {PhotoCraftSession} pc
+ * @param {EditTarget} param1
+ * @param {LayerOverride} edit
+ */
 async function applyTextEdits(pc, { ag, id, isText, step, warnings, ppi }, edit) {
   if (!isText) return
-  if (typeof edit.text === 'string' && edit.text !== ag.text.text) {
+  if (typeof edit.text === 'string' && edit.text !== /** @type {NonNullable<Layer['text']>} */ (ag.text).text) {
     // The engine keeps the layer's own styles when the copy is replaced.
-    await step('retype it', () => pc.run('type.edit', { layer: id, text: edit.text.replace(/\r\n?/g, '\n') }))
+    await step('retype it', () =>
+      pc.run('type.edit', { layer: id, text: /** @type {string} */ (edit.text).replace(/\r\n?/g, '\n') }),
+    )
   }
   const st = edit.textStyle
   if (!st) return
@@ -109,6 +169,11 @@ async function applyTextEdits(pc, { ag, id, isText, step, warnings, ppi }, edit)
     )
 }
 
+/**
+ * @param {PhotoCraftSession} pc
+ * @param {EditTarget} param1
+ * @param {LayerOverride} edit
+ */
 async function applyPlacement(pc, { ag, layer, id, isText, step }, edit) {
   const sx = typeof edit.sx === 'number' ? edit.sx : 1
   const sy = typeof edit.sy === 'number' ? edit.sy : 1
@@ -152,16 +217,20 @@ async function applyPlacement(pc, { ag, layer, id, isText, step }, edit) {
 
 /**
  * Apply `layerEdits` (the editor's overrides for this page) to the open template.
+ * @param {PhotoCraftSession} pc
+ * @param {string} templatePath
+ * @param {object | null | undefined} layerEdits
  * @returns {Promise<string[]>} warnings
  */
 async function applyLayerEdits(pc, templatePath, layerEdits) {
+  /** @type {string[]} */
   const warnings = []
   if (!layerEdits || !Object.keys(layerEdits).length) return warnings
   const outline = await templateOutline(templatePath)
   const doc = await pc.call('doc.inspect', {})
   const ppi = Number(doc.resolution) || 72
   const pairs = pairLayers(outline.children || [], doc.layers)
-  for (const [agId, edit] of Object.entries(layerEdits)) {
+  for (const [agId, edit] of Object.entries(/** @type {Record<string, LayerOverride>} */ (layerEdits))) {
     const pair = pairs.get(agId)
     if (!pair || !pair.pc) {
       warnings.push(
@@ -171,6 +240,10 @@ async function applyLayerEdits(pc, templatePath, layerEdits) {
       continue
     }
     const { ag, pc: layer } = pair
+    /**
+     * @param {string} what
+     * @param {() => Promise<unknown>} fn
+     */
     const step = async (what, fn) => {
       try {
         await fn()
@@ -187,19 +260,33 @@ async function applyLayerEdits(pc, templatePath, layerEdits) {
   return warnings
 }
 
-/** The id of the layer at the top of the stack. */
+/**
+ * The id of the layer at the top of the stack.
+ * @param {PhotoCraftSession} pc
+ */
 async function topLayerId(pc) {
   const doc = await pc.call('doc.inspect', {})
   return doc.layers && doc.layers[0] ? doc.layers[0].id : null
 }
 
-/** Move a layer above the top of the stack, unless it's there already. */
+/**
+ * Move a layer above the top of the stack, unless it's there already.
+ * @param {PhotoCraftSession} pc
+ * @param {number} id
+ */
 async function moveToTop(pc, id) {
   const top = await topLayerId(pc)
   if (top !== null && top !== id) await pc.run('layer.moveTo', { layer: id, target: top, position: 'above' })
 }
 
-/** Draw the page's shapes to one PNG and copy that into the sheet as a named layer. */
+/**
+ * Draw the page's shapes to one PNG and copy that into the sheet as a named layer.
+ * @param {PhotoCraftSession} pc
+ * @param {unknown[]} overlays
+ * @param {typeof import('../../../src/proof_renderer').rasterizeOverlays} rasterizeOverlays
+ * @param {{ width: number, height: number, tplIdx: number }} param3
+ * @param {string[]} warnings
+ */
 async function addShapes(pc, overlays, rasterizeOverlays, { width, height, tplIdx }, warnings) {
   let png = null
   try {
@@ -221,6 +308,11 @@ async function addShapes(pc, overlays, rasterizeOverlays, { width, height, tplId
   }
 }
 
+/**
+ * @param {TextLayout} t
+ * @param {string} name
+ * @param {number} ppi
+ */
 function typeParams(t, name, ppi) {
   return {
     x: t.anchorX,
@@ -242,6 +334,9 @@ function typeParams(t, name, ppi) {
 /**
  * Turn about the editor's box centre, as the preview does: the anchor moves round the pivot and
  * the type turns with it.
+ * @param {PhotoCraftSession} pc
+ * @param {number} id
+ * @param {TextLayout} t
  */
 async function turnType(pc, id, t) {
   const r = (t.rot * Math.PI) / 180
@@ -255,6 +350,12 @@ async function turnType(pc, id, t) {
   })
 }
 
+/**
+ * @param {PhotoCraftSession} pc
+ * @param {TextLayout} t
+ * @param {number} ppi
+ * @param {string[]} warnings
+ */
 async function addTextOverlay(pc, t, ppi, warnings) {
   const name = (t.lines[0] || 'Text').slice(0, 40)
   try {
@@ -276,6 +377,7 @@ async function addTextOverlay(pc, t, ppi, warnings) {
  * @returns {Promise<string[]>} warnings
  */
 async function addOverlays(pc, overlays, page) {
+  /** @type {string[]} */
   const warnings = []
   if (!Array.isArray(overlays) || !overlays.some((o) => o && !o.hidden)) return warnings
   const { resolveTextLayout } = require('../../../src/overlay_render')
@@ -299,10 +401,18 @@ async function addOverlays(pc, overlays, page) {
  * A copy of a photo with the editor's colour adjustments applied (exposure, saturation, …), made
  * by the same code as the previews, so the sheet matches the proof. Orientation and colour
  * profile are kept, so the copy places exactly like the original. Cached by source and settings.
+ * @param {string} file
+ * @param {SavedAdjust | null | undefined} adjust
+ * @param {string} cacheDir
  */
 async function bakeAdjustments(file, adjust, cacheDir) {
   return (await bakeAdjustmentsEvidence(file, adjust, cacheDir)).file
 }
+/**
+ * @param {string} file
+ * @param {SavedAdjust | null | undefined} adjust
+ * @param {string} cacheDir
+ */
 async function bakeAdjustmentsEvidence(file, adjust, cacheDir) {
   if (!adjust || !Object.keys(adjust).some((k) => k !== 'vignette' && adjust[k])) {
     const { fileDigest, contentKey } = require('./cache'),
@@ -317,7 +427,7 @@ async function bakeAdjustmentsEvidence(file, adjust, cacheDir) {
   const out = path.join(cacheDir, `${sourceBase(file)}-adj-${key}.jpg`)
   const sharp = require('../../../src/sharp_config').getSharp()
   const { applyAdjust } = require('../../../src/proof_renderer')
-  return deriveCached(file, out, sourceKey, recipe, async (tmp, frozen) => {
+  return deriveCached(file, out, sourceKey, recipe, async (/** @type {string} */ tmp, /** @type {string} */ frozen) => {
     const meta = await sharp(frozen, { failOn: 'error' }).metadata()
     await applyAdjust(sharp, sharp(frozen, { failOn: 'error' }), adjust, { width: meta.width, height: meta.height })
       .withMetadata()

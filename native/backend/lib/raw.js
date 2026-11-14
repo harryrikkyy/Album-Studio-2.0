@@ -13,13 +13,26 @@ const { contentFileKey, fileDigest, contentKey } = require('./cache')
 const { withPrivateStage } = require('./private_stage')
 const exclusiveRename = require('./exclusive_rename')
 
+/** @typedef {Awaited<ReturnType<typeof import('./private_stage').createPrivateStage>>} PrivateStage */
+/**
+ * A derivative whose evidence checked out.
+ * @typedef {NonNullable<Awaited<ReturnType<typeof verifiedDerived>>>} Derived
+ */
+
 const RAW_EXT = /\.(arw|cr2|cr3|nef|dng|raf|orf|rw2|srw|pef)$/i
 const SRGB = '/System/Library/ColorSync/Profiles/sRGB Profile.icc'
 
+/**
+ * @param {string} file
+ */
 function isRaw(file) {
   return RAW_EXT.test(file)
 }
 
+/**
+ * @param {string} cmd
+ * @param {string[]} args
+ */
 function run(cmd, args) {
   return new Promise((resolve, reject) => {
     childProcess.execFile(cmd, args, { maxBuffer: 1 << 20, timeout: 120000 }, (err, stdout, stderr) => {
@@ -30,9 +43,20 @@ function run(cmd, args) {
 }
 
 const derivations = new Map()
-const sameFile = (a, b) => ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'].every((key) => a[key] === b[key])
+/**
+ * @param {fs.BigIntStats} a
+ * @param {fs.BigIntStats} b
+ */
+const sameFile = (a, b) =>
+  /** @type {const} */ (['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs']).every((key) => a[key] === b[key])
+/**
+ * @param {string} file
+ */
 const changed = (file) =>
   new Error(`The source ${file} changed while its derived image was made. Retry from a stable original.`)
+/**
+ * @param {string} file
+ */
 async function sourceIdentity(file) {
   const identity = await fs.promises.lstat(file, { bigint: true })
   if (!identity.isFile())
@@ -45,12 +69,21 @@ async function unchangedSource(file, key, identity = null) {
   if (identity && !sameFile(identity, await sourceIdentity(file))) throw changed(file)
 }
 
-/** Decoders consume a private read-only copy, not a mutable original with coarse timestamps. */
+/**
+ * Decoders consume a private read-only copy, not a mutable original with coarse timestamps.
+ * @template T
+ * @param {string} file
+ * @param {string} key
+ * @param {string} parent
+ * @param {(frozen: string, stagePath: string) => T | Promise<T>} consume
+ * @param {{ historyParent?: string }} [options]
+ * @returns {Promise<T>}
+ */
 async function consumeSnapshot(file, key, parent, consume, options = {}) {
   return withPrivateStage(
     parent,
     '.source-',
-    async (stage) => {
+    async (/** @type {PrivateStage} */ stage) => {
       const identity = await sourceIdentity(file)
       const digest = await fileDigest(file)
       if (contentKey(file, digest) !== key) throw changed(file)
@@ -64,7 +97,10 @@ async function consumeSnapshot(file, key, parent, consume, options = {}) {
   )
 }
 
-/** Small evidence files are read without following links or accepting an in-flight rewrite. */
+/**
+ * Small evidence files are read without following links or accepting an in-flight rewrite.
+ * @param {string} file
+ */
 async function readEvidence(file, maxBytes = 65536) {
   let handle
   try {
@@ -79,22 +115,44 @@ async function readEvidence(file, maxBytes = 65536) {
       throw new Error(`The cache evidence ${file} changed while it was read.`)
     return JSON.parse(bytes.toString('utf8'))
   } catch (error) {
-    if (error.code === 'ENOENT' && !handle) return null
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT' && !handle) return null
     throw error
   } finally {
     if (handle) await handle.close()
   }
 }
 
+/**
+ * @param {string} from
+ * @param {string} to
+ */
 async function publishExclusive(from, to) {
   try {
     await fs.promises.link(from, to)
   } catch (error) {
-    if (!['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV', 'EMLINK'].includes(error.code)) throw error
+    if (
+      !(
+        /** @type {Array<string | undefined>} */ ([
+          'ENOSYS',
+          'ENOTSUP',
+          'EOPNOTSUPP',
+          'EPERM',
+          'EXDEV',
+          'EMLINK',
+        ]).includes(/** @type {NodeJS.ErrnoException} */ (error).code)
+      )
+    )
+      throw error
     await exclusiveRename.renameExclusive(from, to)
   }
 }
 
+/**
+ * @param {string} file
+ * @param {string} out
+ * @param {string} sourceKey
+ * @param {string} recipe
+ */
 async function verifiedDerived(file, out, sourceKey, recipe) {
   const record = await readEvidence(`${out}.json`)
   const present = await fs.promises.lstat(out).then(
@@ -128,12 +186,22 @@ async function verifiedDerived(file, out, sourceKey, recipe) {
   return { file: out, rotation: record.rotation || 0, digest: record.digest, sourceKey }
 }
 
-/** Content-addressed derivatives publish exclusively: old or edited cache bytes are never replaced. */
+/**
+ * Content-addressed derivatives publish exclusively: old or edited cache bytes are never replaced.
+ * @param {string} file
+ * @param {string} out
+ * @param {string} sourceKey
+ * @param {string} recipe
+ * @param {(tmp: string, frozen: string) => unknown} generate
+ * @param {Record<string, unknown>} [extra]
+ * @returns {Promise<Derived>}
+ */
 async function deriveCached(file, out, sourceKey, recipe, generate, extra = {}) {
   const identity = path.resolve(out)
   if (derivations.has(identity)) {
     await derivations.get(identity)
-    return verifiedDerived(file, out, sourceKey, recipe)
+    // The derivation that just finished left the image and its evidence in place, so this is never null.
+    return /** @type {Promise<Derived>} */ (verifiedDerived(file, out, sourceKey, recipe))
   }
   const work = (async () => {
     const identity = await sourceIdentity(file)
@@ -143,7 +211,7 @@ async function deriveCached(file, out, sourceKey, recipe, generate, extra = {}) 
       return reused
     }
     await fs.promises.mkdir(path.dirname(out), { recursive: true })
-    return withPrivateStage(path.dirname(out), '.album-studio-derived-', async (stage) => {
+    return withPrivateStage(path.dirname(out), '.album-studio-derived-', async (/** @type {PrivateStage} */ stage) => {
       const tmp = path.join(stage.path, 'image.jpg'),
         evidence = path.join(stage.path, 'evidence.json')
       await consumeSnapshot(file, sourceKey, stage.path, (frozen) => generate(tmp, frozen), {
@@ -160,7 +228,7 @@ async function deriveCached(file, out, sourceKey, recipe, generate, extra = {}) 
       try {
         await exclusiveRename.renameExclusive(tmp, out)
       } catch (error) {
-        if (error.code !== 'EEXIST') throw error
+        if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error
         const concurrent = await verifiedDerived(file, out, sourceKey, recipe)
         if (concurrent) return concurrent
         throw error
@@ -171,7 +239,8 @@ async function deriveCached(file, out, sourceKey, recipe, generate, extra = {}) 
       stage.forget(evidence)
       const result = await verifiedDerived(file, out, sourceKey, recipe)
       await unchangedSource(file, sourceKey, identity)
-      return result
+      // Both files were just published, so the evidence is present and this is never null.
+      return /** @type {Derived} */ (result)
     })
   })()
   derivations.set(identity, work)
@@ -182,12 +251,19 @@ async function deriveCached(file, out, sourceKey, recipe, generate, extra = {}) 
   }
 }
 
+/**
+ * @param {string} sourceKey
+ * @param {string} recipe
+ */
 function derivedKey(sourceKey, recipe) {
   return crypto
     .createHash('sha256')
     .update(JSON.stringify([sourceKey, recipe]))
     .digest('hex')
 }
+/**
+ * @param {string} file
+ */
 function sourceBase(file) {
   let base = ''
   for (const char of path.basename(file).replace(/\.[^.]+$/, '')) {
@@ -205,6 +281,10 @@ function sourceBase(file) {
 async function placeable(file, cacheDir) {
   return (await placeableEvidence(file, cacheDir)).file
 }
+/**
+ * @param {string} file
+ * @param {string} cacheDir
+ */
 async function placeableEvidence(file, cacheDir) {
   if (!isRaw(file)) {
     const digest = await fileDigest(file)
@@ -219,13 +299,18 @@ async function placeableEvidence(file, cacheDir) {
   )
 }
 
-/** Degrees to turn an image upright, from a TIFF/EXIF orientation value. */
+/**
+ * Degrees to turn an image upright, from a TIFF/EXIF orientation value.
+ * @type {Record<number, number>}
+ */
 const ORIENT_DEG = { 1: 0, 3: 180, 6: 90, 8: 270 }
 
 /**
  * The largest JPEG a TIFF-based RAW (ARW, NEF, CR2, DNG, …) carries for previews, and the
  * orientation the camera recorded. Reads only the first megabyte to find it. Null when the file
  * has no embedded JPEG (CR3, RAF and some DNGs aren't TIFF-based).
+ * @param {fs.promises.FileHandle} fh
+ * @param {fs.BigIntStats} opened
  */
 async function readEmbedded(fh, opened) {
   const head = Buffer.alloc(1 << 20)
@@ -233,11 +318,22 @@ async function readEmbedded(fh, opened) {
   const order = head.toString('latin1', 0, 2)
   if (bytesRead < 16 || (order !== 'II' && order !== 'MM')) return null
   const le = order === 'II'
+  /**
+   * @param {number} o
+   */
   const u16 = (o) => (o + 2 <= bytesRead ? (le ? head.readUInt16LE(o) : head.readUInt16BE(o)) : 0)
+  /**
+   * @param {number} o
+   */
   const u32 = (o) => (o + 4 <= bytesRead ? (le ? head.readUInt32LE(o) : head.readUInt32BE(o)) : 0)
+  /** @type {Array<{ at: number, len: number }>} */
   const found = []
   let orientation = 1
   const seen = new Set()
+  /**
+   * @param {number} off
+   * @param {number} depth
+   */
   const walk = (off, depth) => {
     if (!off || off + 2 > bytesRead || seen.has(off) || depth > 4 || seen.size > 32) return
     seen.add(off)
@@ -279,6 +375,9 @@ async function readEmbedded(fh, opened) {
   return { jpeg, rotation: ORIENT_DEG[orientation] || 0 }
 }
 
+/**
+ * @param {string} file
+ */
 async function embeddedJpeg(file) {
   const before = await fs.promises.lstat(file, { bigint: true })
   if (!before.isFile())
@@ -314,6 +413,8 @@ async function embeddedJpeg(file) {
  * A quick stand-in for a RAW in previews: its developed JPEG when rendering already made one,
  * else the camera's embedded preview (milliseconds, versus about 1.5 s to develop), else a fresh
  * develop. `rotation` is what the file needs to be upright (embedded previews carry no EXIF).
+ * @param {string} file
+ * @param {{ developedDir: string, previewDir: string, minEdge?: number }} param1
  * @returns {Promise<{ file: string, rotation: number }>}
  */
 async function previewable(file, { developedDir, previewDir, minEdge = 1000 }) {

@@ -10,22 +10,44 @@ const { leaseHeld } = require('./project_lock')
 const MAX_JOURNAL = 1024 * 1024
 const SHA = /^[a-f0-9]{64}$/
 const STAGE = /^files-[a-f0-9-]{36}$/
+/** @param {string} file */
 const stat = (file) =>
   fs.promises.lstat(file, { bigint: true }).catch((error) => {
-    if (error.code === 'ENOENT') return null
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null
     throw error
   })
+/**
+ * @param {{ dev: unknown, ino: unknown } | null | undefined} a
+ * @param {{ dev: unknown, ino: unknown } | null | undefined} b
+ */
 const sameNode = (a, b) => !!a && !!b && String(a.dev) === String(b.dev) && String(a.ino) === String(b.ino)
+/**
+ * @param {RecordLike | null | undefined} a
+ * @param {RecordLike | null | undefined} b
+ */
 const matches = (a, b) => !!a && !!b && a.digest === b.digest && a.size === b.size && a.stamp === b.stamp
-const owned = (a, b) => matches(a, b) && sameNode(a.node, b.node) && a.mode === b.mode
+/**
+ * @param {RecordLike | null | undefined} a
+ * @param {RecordLike | null | undefined} b
+ */
+const owned = (a, b) =>
+  matches(a, b) &&
+  sameNode(/** @type {RecordLike} */ (a).node, /** @type {RecordLike} */ (b).node) &&
+  /** @type {RecordLike} */ (a).mode === /** @type {RecordLike} */ (b).mode
+/** @param {string} what */
 const changed = (what) =>
   Object.assign(
     new Error(`The ${what} changed during file publication. Existing files and recovery evidence were preserved.`),
     /** @satisfies {Partial<RecoverableError>} */ ({ code: 'PUBLICATION_CONFLICT' }),
   )
 // Finder and network volumes drop these into any folder a person browses; they are never records.
+/** @param {string} name */
 const ignorable = (name) => name === '.DS_Store' || name.startsWith('._')
-/** A conflict naming an entry Album Studio didn't create, and what to do about it. */
+/**
+ * A conflict naming an entry Album Studio didn't create, and what to do about it.
+ * @param {string} folder
+ * @param {string} name
+ */
 function unexpectedEntry(folder, name) {
   const error = changed('folder listing')
   error.message =
@@ -47,9 +69,46 @@ const {
   removeRetired,
   sameIdentity,
 } = require('./publication_io').createPublicationIO({ subject: 'file publication', changed, readRecord })
-/** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
+/**
+ * @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError
+ * @typedef {import('./verified_file').FileRecord} FileRecord
+ * @typedef {import('./verified_file').FileNode} FileNode
+ * @typedef {import('./publication_io').KnownSnapshots} KnownSnapshots
+ * @typedef {Partial<FileRecord> & { foreign?: boolean }} RecordLike A record, or the marker of a non-regular file.
+ * @typedef {RecoverableError & { publicationCommitted?: boolean, publicationRestored?: boolean }} PublicationError
+ * @typedef {{
+ *   assertOwned: () => unknown,
+ *   assertTarget: (file: string) => unknown,
+ *   validateSnapshot?: () => unknown,
+ *   isCancelled?: () => unknown,
+ * }} Capabilities
+ * @typedef {{
+ *   logical: string,
+ *   physical: string,
+ *   parentNode: FileNode,
+ *   metadata: string,
+ *   metadataNode: FileNode,
+ *   capabilities: Capabilities,
+ * }} PublicationContext
+ * @typedef {{ name: string, before: FileRecord | null, after: FileRecord }} JournalEntry
+ * @typedef {{
+ *   version: number,
+ *   name: string,
+ *   folder: string,
+ *   parentNode: FileNode,
+ *   metadataNode: FileNode,
+ *   stageNode: FileNode,
+ *   entries: JournalEntry[],
+ *   commitNode: FileNode,
+ * }} Journal
+ * @typedef {{ name: string, source: string, sourceDigest: string, before: FileRecord | null }} PublicationInput
+ * @typedef {FileRecord & { name: string }} PublishedRecord
+ * @typedef {{ committed: boolean, records: PublishedRecord[] }} PublishedBatch
+ */
+/** @param {{ dev?: unknown, ino?: unknown } | null | undefined} n */
 const validNode = (n) =>
   !!n && typeof n.dev === 'string' && typeof n.ino === 'string' && /^\d{1,24}$/.test(n.dev) && /^\d{1,24}$/.test(n.ino)
+/** @param {any} r A record read from a journal, not yet validated. */
 const validRecord = (r) =>
   !!r &&
   typeof r.digest === 'string' &&
@@ -65,6 +124,7 @@ const validRecord = (r) =>
   r.mode <= 0o777 &&
   Number.isFinite(r.mtimeMs) &&
   Number.isFinite(r.atimeMs)
+/** @param {unknown} n */
 const validName = (n) =>
   typeof n === 'string' &&
   n.length > 0 &&
@@ -74,9 +134,15 @@ const validName = (n) =>
   path.basename(n) === n &&
   !n.includes('\0') &&
   !isPrivateName(n)
+/**
+ * @param {string} stage
+ * @param {any} error Whatever was thrown.
+ * @param {boolean} [committed]
+ * @param {PublishedBatch} [result]
+ */
 function failureAt(stage, error, committed = false, result) {
   const retained = error.recoveryStage || stage
-  /** @type {RecoverableError & { publicationCommitted?: boolean, publicationRestored?: boolean }} */
+  /** @type {PublicationError} */
   const failure = new Error(`${error.message} File publication evidence is retained at ${retained}.`, { cause: error })
   Object.assign(
     failure,
@@ -92,6 +158,10 @@ function failureAt(stage, error, committed = false, result) {
   if (failure.publicationCommitted && result) Object.assign(failure, result)
   return failure
 }
+/**
+ * @param {string} folder
+ * @param {Capabilities} capabilities
+ */
 async function context(folder, capabilities) {
   if (
     typeof folder !== 'string' ||
@@ -111,6 +181,10 @@ async function context(folder, capabilities) {
     metadataNode = await directory(metadata, true)
   return { logical: folder, physical, parentNode, metadata, metadataNode, capabilities }
 }
+/**
+ * @param {PublicationContext} c
+ * @param {string} [target]
+ */
 async function assertContext(c, target) {
   await c.capabilities.assertOwned()
   if (target) await c.capabilities.assertTarget(path.join(c.logical, target))
@@ -121,6 +195,7 @@ async function assertContext(c, target) {
   )
     throw changed('publication directory identity')
 }
+/** @param {PublicationContext} c */
 async function checkSnapshot(c) {
   await assertContext(c)
   if (c.capabilities.validateSnapshot) await c.capabilities.validateSnapshot()
@@ -132,6 +207,12 @@ async function checkSnapshot(c) {
 }
 // A journal this publication wrote for this folder and stage: version 1, its own name and nodes,
 // a commit node, and 1-256 entries.
+/**
+ * @param {Journal} journal
+ * @param {PublicationContext} c
+ * @param {string} stage
+ * @param {FileNode} stageNode
+ */
 function validPublicationJournal(journal, c, stage, stageNode) {
   return (
     !!journal &&
@@ -151,6 +232,11 @@ function validPublicationJournal(journal, c, stage, stageNode) {
 const RETAINED_PREFIXES = ['old', 'next', 'install', 'captured', 'discard']
 // Whether a retained copy contradicts its entry: present where the entry records none, missing
 // where an old or next copy is required, or not the recorded revision (old and next read-only).
+/**
+ * @param {string} prefix
+ * @param {FileRecord | null} actual
+ * @param {FileRecord | null} expected
+ */
 function retainedMismatch(prefix, actual, expected) {
   const kept = prefix === 'old' || prefix === 'next'
   return (
@@ -161,6 +247,15 @@ function retainedMismatch(prefix, actual, expected) {
 }
 // One journal entry: a valid name not seen before and valid before/after records. Its retained
 // copies' names become allowed; with contents, each must also hold what the entry records.
+/**
+ * @param {KnownSnapshots | undefined} known
+ * @param {string} stage
+ * @param {JournalEntry} entry
+ * @param {number} i
+ * @param {Set<string>} names
+ * @param {Set<string>} allowed
+ * @param {boolean} contents
+ */
 async function checkPublicationEntry(known, stage, entry, i, names, allowed, contents) {
   if (
     !entry ||
@@ -182,6 +277,11 @@ async function checkPublicationEntry(known, stage, entry, i, names, allowed, con
 }
 // Every name in the stage is allowed by the journal (or a restore copy) and an independent regular
 // file, and an uncommitted marker is no larger than a journal.
+/**
+ * @param {string} stage
+ * @param {string[]} present
+ * @param {Set<string>} allowed
+ */
 async function checkStageFiles(stage, present, allowed) {
   for (const name of present) {
     if (!allowed.has(name) && !/^restore-\d{1,3}-[a-f0-9-]{36}$/.test(name)) throw unexpectedEntry(stage, name)
@@ -197,6 +297,11 @@ async function checkStageFiles(stage, present, allowed) {
   }
 }
 // Whether the stage holds a durable commit marker for exactly this journal revision.
+/**
+ * @param {string} stage
+ * @param {Journal} journal
+ * @param {string} digest
+ */
 async function publicationCommitted(stage, journal, digest) {
   const marker = await readRecord(path.join(stage, 'commit.json'), MAX_JOURNAL, true)
   if (!marker) return false
@@ -211,10 +316,17 @@ async function publicationCommitted(stage, journal, digest) {
   if (!value || value.version !== 1 || value.journal !== digest) throw changed('exact publication commit revision')
   return true
 }
+/**
+ * @param {PublicationContext} c
+ * @param {string} stage
+ * @param {KnownSnapshots} [known]
+ * @param {boolean} [contents]
+ */
 async function journalOf(c, stage, known, contents = true) {
   const stageNode = await directory(stage),
     raw = await readRecord(path.join(stage, 'journal.json'), MAX_JOURNAL, true)
   if (!raw || raw.mode & 0o222) throw changed('immutable publication journal')
+  /** @type {Journal} */
   let journal
   try {
     journal = JSON.parse(String(raw.bytes))
@@ -235,6 +347,11 @@ async function journalOf(c, stage, known, contents = true) {
     names: present,
   }
 }
+/**
+ * @param {PublicationContext} c
+ * @param {Journal} journal
+ * @param {boolean} pending
+ */
 async function inspect(c, journal, pending) {
   await assertContext(c)
   const results = []
@@ -254,6 +371,11 @@ async function inspect(c, journal, pending) {
   }
   return results
 }
+/**
+ * @param {PublicationContext} c
+ * @param {string} stage
+ * @param {KnownSnapshots} [known]
+ */
 async function retire(c, stage, known) {
   await journalOf(c, stage, known)
   await assertContext(c)
@@ -278,6 +400,11 @@ async function retire(c, stage, known) {
 // just published again, so retained copies stay bounded per file. A history goes only when its
 // committed journal records that exact directory and names every entry in it; restored, unreadable
 // or changed histories are kept. A failed removal keeps the rest: the publication has committed.
+/**
+ * @param {PublicationContext} c
+ * @param {string} kept
+ * @param {string[]} published
+ */
 async function pruneHistory(c, kept, published) {
   try {
     const history = path.dirname(kept)
@@ -294,6 +421,14 @@ async function pruneHistory(c, kept, published) {
     /* The remaining histories are retained. */
   }
 }
+/**
+ * @param {PublicationContext} c
+ * @param {string} stage
+ * @param {number} i
+ * @param {string} file
+ * @param {string} target
+ * @param {FileRecord | null} actual
+ */
 async function returnCaptured(c, stage, i, file, target, actual) {
   if (!actual || (await stat(target))) return
   const restore = path.join(stage, `restore-${i}-${crypto.randomUUID()}`)
@@ -302,9 +437,13 @@ async function returnCaptured(c, stage, i, file, target, actual) {
   try {
     await move(restore, target)
   } catch (error) {
-    if (!['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw error
+    if (!['EEXIST', 'ENOTEMPTY'].includes(/** @type {{ code: string }} */ (error).code)) throw error
   }
 }
+/**
+ * @param {PublicationContext} c
+ * @param {string} stage
+ */
 async function recoverStage(c, stage) {
   let committed = false
   try {
@@ -340,9 +479,12 @@ async function recoverStage(c, stage) {
     throw failureAt(stage, error, committed)
   }
 }
+/** @param {PublicationContext} c */
 async function recoverInContext(c) {
   await assertContext(c)
+  /** @type {({ stage: string } & Awaited<ReturnType<typeof recoverStage>>)[]} */
   const recovered = [],
+    /** @type {string[]} */
     orphanStages = []
   for (const name of await boundedNames(c.metadata)) {
     if (ignorable(name)) continue
@@ -356,6 +498,7 @@ async function recoverInContext(c) {
 }
 const SETTLE_POLL_MS = 100
 /** The first save stage in a folder's records, or null; anything Album Studio didn't create is refused. */
+/** @param {string} metadata */
 async function pendingStage(metadata) {
   for (const name of await boundedNames(metadata)) {
     if (ignorable(name)) continue
@@ -365,13 +508,15 @@ async function pendingStage(metadata) {
   return null
 }
 /** Whether another process is saving into this folder now, i.e. holds the folder's file lease. */
+/** @param {string} physical */
 async function saveRunning(physical) {
   // An owner that can't be checked counts as running: waiting is safer than declaring a crash.
   return leaseHeld(path.join(physical, '.album-studio-namespace-files.json')).catch((error) => {
-    if (error.code === 'PROJECT_LOCK_UNCERTAIN') return true
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'PROJECT_LOCK_UNCERTAIN') return true
     throw error
   })
 }
+/** @param {string} stage */
 const interruptedSave = (stage) =>
   Object.assign(
     new Error(
@@ -385,6 +530,7 @@ const interruptedSave = (stage) =>
       recoveryJournal: path.join(stage, 'journal.json'),
     }),
   )
+/** @param {string} stage */
 const saveStillRunning = (stage) =>
   Object.assign(
     new Error('A save to these files is still running. Try again when it finishes.'),
@@ -398,13 +544,15 @@ const saveStillRunning = (stage) =>
  * Read-only callers must not interpret a temporarily missing native target as a new file. A save
  * that another process is still running is waited for, up to `waitMs`; a stage nobody holds is an
  * interrupted save, which album admission recovers.
+ * @param {string} folder
+ * @param {{ waitMs?: number }} [options]
  */
 async function assertFilesSettled(folder, { waitMs = 30000 } = {}) {
   let physical
   try {
     physical = await fs.promises.realpath(folder)
   } catch (error) {
-    if (error.code === 'ENOENT') return
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return
     throw error
   }
   const metadata = path.join(physical, '.album-studio-publications'),
@@ -422,10 +570,17 @@ async function assertFilesSettled(folder, { waitMs = 30000 } = {}) {
     await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS))
   }
 }
+/**
+ * @param {string} folder
+ * @param {Capabilities} capabilities
+ */
 async function recoverFiles(folder, capabilities) {
   return recoverInContext(await context(folder, capabilities))
 }
-/** Whether an interrupted save left a stage in this folder's publication records. Read-only. */
+/**
+ * Whether an interrupted save left a stage in this folder's publication records. Read-only.
+ * @param {string} folder
+ */
 async function hasInterruptedSave(folder) {
   const metadata = path.join(folder, '.album-studio-publications'),
     info = await stat(metadata)
@@ -435,7 +590,10 @@ async function hasInterruptedSave(folder) {
 }
 
 /** Sources are private regular files, streamed into independent snapshots. The caller
- * supplies exact prior records (or null), never a fresh-at-save overwrite permission. */
+ * supplies exact prior records (or null), never a fresh-at-save overwrite permission.
+ * @param {{ folder: string, entries: PublicationInput[] }} request
+ * @param {Capabilities} capabilities
+ */
 async function publishFiles({ folder, entries }, capabilities) {
   if (!validPublicationEntries(entries))
     throw new Error('Publication requires 1–256 distinct file names, exact prior records and staged source digests.')
@@ -446,6 +604,7 @@ async function publishFiles({ folder, entries }, capabilities) {
   const prepared = await fs.promises.mkdtemp(path.join(c.metadata, '.prepare-')),
     name = `files-${crypto.randomUUID()}`,
     stage = path.join(c.metadata, name)
+  /** @type {KnownSnapshots} */
   const known = new Map()
   let exposed = false,
     committed = false,
@@ -481,11 +640,20 @@ async function publishFiles({ folder, entries }, capabilities) {
     )
     return { ...result, historyPath }
   } catch (error) {
-    throw await failedPublication(c, error, prepared, stage, exposed, committed, result)
+    throw await failedPublication(
+      c,
+      /** @type {PublicationError} */ (error),
+      prepared,
+      stage,
+      exposed,
+      committed,
+      result,
+    )
   }
 }
 // 1–256 distinct, valid names, each with an absolute staged source, its digest and an exact prior
 // record (or null).
+/** @param {PublicationInput[]} entries */
 function validPublicationEntries(entries) {
   return (
     Array.isArray(entries) &&
@@ -505,6 +673,10 @@ function validPublicationEntries(entries) {
 }
 // Each entry's current public revision and staged source, read under the folder's capabilities;
 // both must be exactly what the caller expects.
+/**
+ * @param {PublicationContext} c
+ * @param {PublicationInput[]} entries
+ */
 async function readPublicationRevisions(c, entries) {
   const before = [],
     sources = []
@@ -523,13 +695,29 @@ async function readPublicationRevisions(c, entries) {
 }
 // Copies each staged source (next, install) and current file (old) into the private preparation
 // folder, then writes the immutable journal that names them.
+/**
+ * @param {PublicationContext} c
+ * @param {PublicationInput[]} entries
+ * @param {(FileRecord | null)[]} before
+ * @param {FileRecord[]} sources
+ * @param {string} prepared
+ * @param {string} name
+ * @param {KnownSnapshots} known
+ */
 async function preparePublication(c, entries, before, sources, prepared, name, known) {
+  /**
+   * @param {string} from
+   * @param {string} file
+   * @param {FileRecord} expected
+   * @param {number} [mode]
+   */
   const retainCopy = async (from, file, expected, mode) => {
     const target = path.join(prepared, file),
       record = await copyDetached(from, target, expected, mode)
     await remember(known, target, record)
     return record
   }
+  /** @type {JournalEntry[]} */
   const records = []
   for (const [i, entry] of entries.entries()) {
     const next = await retainCopy(entry.source, `next-${i}`, sources[i], 0o400)
@@ -560,6 +748,13 @@ async function preparePublication(c, entries, before, sources, prepared, name, k
 }
 // Captures each current public file into the stage and installs its prepared copy, re-checking the
 // folder, the journal and each file's identity around every move.
+/**
+ * @param {PublicationContext} c
+ * @param {string} stage
+ * @param {JournalEntry[]} records
+ * @param {KnownSnapshots} known
+ * @param {() => Promise<unknown>} exactJournal
+ */
 async function installPublication(c, stage, records, known, exactJournal) {
   for (const [i, entry] of records.entries()) {
     await checkSnapshot(c)
@@ -587,6 +782,14 @@ async function installPublication(c, stage, records, known, exactJournal) {
 }
 // Confirms the published batch is this publication's, then writes, verifies and moves the commit
 // marker that makes it final.
+/**
+ * @param {PublicationContext} c
+ * @param {string} stage
+ * @param {Journal} journal
+ * @param {string} revision
+ * @param {FileNode} commitNode
+ * @param {() => Promise<unknown>} exactJournal
+ */
 async function commitPublication(c, stage, journal, revision, commitNode, exactJournal) {
   await exactJournal()
   if ((await inspect(c, journal, true)).some(({ next }) => !next)) throw changed('published batch ownership')
@@ -610,6 +813,15 @@ async function commitPublication(c, stage, journal, revision, commitNode, exactJ
 }
 // After a failed publication: decide whether the stage was exposed, recover it, and report where
 // the evidence stays and whether the batch had committed.
+/**
+ * @param {PublicationContext} c
+ * @param {PublicationError} error
+ * @param {string} prepared
+ * @param {string} stage
+ * @param {boolean} exposed
+ * @param {boolean} committed
+ * @param {PublishedBatch} [result]
+ */
 async function failedPublication(c, error, prepared, stage, exposed, committed, result) {
   if (!exposed && !(await stat(prepared)) && (await stat(stage))) exposed = true
   if (exposed && (await stat(stage))) {
@@ -619,7 +831,7 @@ async function failedPublication(c, error, prepared, stage, exposed, committed, 
       const recovery = await recoverStage(c, stage)
       error.recoveryStage = recovery.historyPath
       if (!state.committed) error.publicationRestored = true
-    } catch (recovery) {
+    } catch (/** @type {any} */ recovery) {
       error.message += ` ${recovery.message}`
       error.recoveryStage = recovery.recoveryStage || stage
       error.recoveryRequired = true
@@ -634,5 +846,9 @@ module.exports = {
   hasInterruptedSave,
   assertFilesSettled,
   fingerprintFile: readRecord,
+  /**
+   * @param {RecordLike | null | undefined} actual
+   * @param {RecordLike | null | undefined} expected
+   */
   matchesFileRevision: (actual, expected) => validRecord(expected) && owned(actual, expected),
 }

@@ -7,13 +7,29 @@ const crypto = require('crypto')
 const { acquireProjectLease } = require('./project_lock')
 const exclusive = require('./exclusive_rename')
 const { assertPublicationParent } = require('./publication_paths')
-/** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
+/**
+ * @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError
+ * @typedef {import('./project_lock').ProjectLease} ProjectLease
+ * @typedef {{ requested: string, folder: string, identity: fs.BigIntStats }} NamespaceDirectory
+ * @typedef {NamespaceDirectory & { scope: string, file: string, bytes: Buffer, markerIdentity: fs.BigIntStats | null,
+ *   kind?: string }} NamespaceContext
+ */
+/**
+ * @param {fs.BigIntStats | null} a
+ * @param {fs.BigIntStats | null} b
+ */
 const sameNode = (a, b) => a && b && a.dev === b.dev && a.ino === b.ino
+/**
+ * @param {string} file
+ */
 const stat = (file) =>
   fs.promises.lstat(file, { bigint: true }).catch((error) => {
     if (error.code === 'ENOENT') return null
     throw error
   })
+/**
+ * @param {string} file
+ */
 function uncertain(file) {
   /** @type {RecoverableError} */
   const error = new Error(
@@ -23,6 +39,10 @@ function uncertain(file) {
   error.code = 'OUTPUT_LOCK_UNCERTAIN'
   return error
 }
+/**
+ * @param {string} requested
+ * @param {boolean} create
+ */
 async function directory(requested, create) {
   if (typeof requested !== 'string' || !path.isAbsolute(requested))
     throw new Error('Choose an absolute existing folder for the print sheets.')
@@ -35,6 +55,10 @@ async function directory(requested, create) {
   if (!identity || !identity.isDirectory() || identity.isSymbolicLink()) throw uncertain(requested)
   return { requested, folder, identity }
 }
+/**
+ * @param {string} file
+ * @param {Buffer} bytes
+ */
 async function readMarker(file, bytes) {
   const before = await stat(file)
   if (!before) return null
@@ -73,16 +97,36 @@ async function readMarker(file, bytes) {
     await handle.close()
   }
 }
+/**
+ * @param {string} folder
+ */
 async function syncDirectory(folder) {
   const handle = await fs.promises.open(folder, 'r')
   try {
     await handle.sync()
   } catch (error) {
-    if (!['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EISDIR'].includes(error.code)) throw error
+    if (
+      !(
+        /** @type {(string | undefined)[]} */ ([
+          'EINVAL',
+          'ENOTSUP',
+          'EOPNOTSUPP',
+          'ENOSYS',
+          'EPERM',
+          'EISDIR',
+        ]).includes(/** @type {NodeJS.ErrnoException} */ (error).code)
+      )
+    )
+      throw error
   } finally {
     await handle.close()
   }
 }
+/**
+ * @param {NamespaceDirectory} context
+ * @param {string} scope
+ * @returns {Promise<NamespaceContext>}
+ */
 async function marker(context, scope, { create = true } = {}) {
   if (!['sheets', 'delivery', 'files'].includes(scope)) throw new Error('Unknown storage namespace scope.')
   const file = path.join(context.folder, `.album-studio-namespace-${scope}.json`)
@@ -103,7 +147,7 @@ async function marker(context, scope, { create = true } = {}) {
     if (!temporaryIdentity) throw uncertain(temporary)
     try {
       await exclusive.renameExclusive(temporary, file)
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       // Preserve any uncertain or losing private marker. Never replace the stable namespace.
       if (!['EEXIST', 'ENOTEMPTY'].includes(error.code)) {
         const moved = !(await stat(temporary)) && sameNode(temporaryIdentity, await readMarker(file, bytes))
@@ -118,7 +162,10 @@ async function marker(context, scope, { create = true } = {}) {
   }
   return { ...context, scope, file, bytes, markerIdentity: identity }
 }
-/** @param {{ validateExtra?: () => unknown }} [options] */
+/**
+ * @param {{ validateExtra?: () => unknown }} [options]
+ * @param {NamespaceContext[]} contexts
+ */
 async function acquireNamespaceGroup(contexts, options = {}) {
   const { validateExtra } = options
   if (
@@ -131,14 +178,14 @@ async function acquireNamespaceGroup(contexts, options = {}) {
   const all = [...new Map(contexts.map((context) => [context.file, context])).values()].sort((a, b) =>
       a.file.localeCompare(b.file),
     ),
-    held = []
+    /** @type {{ context: NamespaceContext, lease: ProjectLease }[]} */ held = []
   const release = async () => {
     let failure
     for (const item of [...held].reverse()) {
       try {
         await item.lease.release()
       } catch (error) {
-        if (failure) failure.message += ` ${error.message}`
+        if (failure) /** @type {Error} */ (failure).message += ` ${/** @type {Error} */ (error).message}`
         else failure = error
       }
     }
@@ -165,6 +212,10 @@ async function acquireNamespaceGroup(contexts, options = {}) {
         }
         if (validateExtra) await validateExtra()
       },
+      /**
+       * @param {string} requested
+       * @param {string} scope
+       */
       async coversNamespace(requested, scope) {
         const resolved = await directory(requested, false)
         const context = held.find(
@@ -175,6 +226,10 @@ async function acquireNamespaceGroup(contexts, options = {}) {
         await this.assertOwned()
         return true
       },
+      /**
+       * @param {string} requested
+       * @param {string} scope
+       */
       async assertDirectory(requested, scope) {
         if (!(await this.coversNamespace(requested, scope))) throw uncertain(requested)
       },
@@ -182,11 +237,11 @@ async function acquireNamespaceGroup(contexts, options = {}) {
     }
     await group.assertOwned()
     return group
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     try {
       await release()
     } catch (cleanup) {
-      error.message += ` Namespace release also failed: ${cleanup.message}`
+      error.message += ` Namespace release also failed: ${/** @type {Error} */ (cleanup).message}`
     }
     throw error
   }
@@ -194,8 +249,10 @@ async function acquireNamespaceGroup(contexts, options = {}) {
 
 /** Discover existing managed scopes only for serialization, never album/file adoption.
  * Ancestor identity is rechecked while held; a newly appearing scope invalidates the
- * capability instead of silently rebasing an already prepared publication. */
+ * @param {string[]} parents
+ */
 async function managedScopes(parents) {
+  /** @type {Map<string, NamespaceContext>} */
   const contexts = new Map()
   for (const parent of parents) {
     let folder = await fs.promises.realpath(parent)
@@ -242,7 +299,7 @@ async function acquirePublicationDirectories(targets, { enclosing } = {}) {
   }
   const managed = await managedScopes(parents),
     additional = [],
-    covered = []
+    /** @type {NamespaceContext[]} */ covered = []
   for (const context of managed) {
     if (enclosing && (await enclosing.coversNamespace(context.folder, context.scope))) covered.push(context)
     else additional.push(context)
@@ -270,6 +327,9 @@ async function acquirePublicationDirectories(targets, { enclosing } = {}) {
   })
   return {
     assertOwned: () => group.assertOwned(),
+    /**
+     * @param {string} file
+     */
     assertTarget: (file) => group.assertDirectory(path.dirname(file), 'files'),
     release: () => group.release(),
     async managedDirectories() {

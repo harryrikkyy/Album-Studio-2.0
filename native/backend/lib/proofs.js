@@ -27,23 +27,68 @@ const MAX_EDGE = 2400
 const MANIFEST = '.album-studio-proofs.json'
 const SHARP_READS = /\.(jpe?g|png|tiff?|webp|avif|heic|heif)$/i
 
+/**
+ * @typedef {import('../../contracts/types').Album} Album
+ * @typedef {import('../../contracts/types').Spread} Spread
+ * @typedef {import('../../contracts/types').Photo} Photo
+ * @typedef {import('./preflight').Workspace} Workspace
+ * @typedef {import('../../../src/shared/domain').LayerEdit} LayerEdit
+ * @typedef {import('./preflight').TemplatedSpread} TemplatedSpread
+ * @typedef {Pick<TemplatedSpread, 'n' | 'photoIds' | 'template'>} DrawSpread  what drawing a proof reads
+ * @typedef {Pick<Album, 'file' | 'path' | 'photos'>} AlbumRef
+ * @typedef {Pick<Spread, 'id' | 'n' | 'photoIds' | 'template'>} SpreadRef
+ * @typedef {Awaited<ReturnType<typeof openAlbum>>} OpenedAlbum
+ * @typedef {OpenedAlbum['spreads'][number]} OpenedSpread
+ * @typedef {import('./project_lock').ProjectLease} Lease
+ * @typedef {import('../../../src/proof_renderer')} ProofRenderer
+ * @typedef {Parameters<typeof import('../../../src/overlay_render').buildOverlaySvg>[0]} Overlays
+ * @typedef {import('./psd_template').Frame} Frame
+ * @typedef {import('./psd_template').TemplateArt} TemplateArt
+ * @typedef {import('../../../src/proof_renderer').ProofPhoto} ProofPhoto
+ * @typedef {typeof import('sharp')} SharpModule
+ * @typedef {Awaited<ReturnType<typeof spreadInputs>>} SpreadInputs
+ * @typedef {Awaited<ReturnType<typeof import('./private_stage').createPrivateStage>>} PrivateStage
+ * @typedef {{ snapshot: (file: string, digest: string) => Promise<string | Buffer> }} SourceStage
+ *   what the drawing reads sources through: a private stage, or just the bytes when buffered
+ * @typedef {{ input: Buffer, left: number, top: number }} Layer  a composite layer placed on the page
+ * @typedef {{ id?: string, hash?: string, source?: string, sheetPath?: string, sheetDigest?: string | null,
+ *   digest?: string | null }} ManifestEntry
+ * @typedef {{ version: number, spreads: Record<string, ManifestEntry> }} ManifestData
+ * @typedef {{ file: string, data: ManifestData, albumDir: string, chain: Promise<unknown> }} Manifest
+ * @typedef {{ s: OpenedSpread, remove?: boolean, hash?: string, fromSheet?: string, sheetDigest?: string | null,
+ *   inputs?: SpreadInputs, previous?: string }} Todo
+ * @typedef {{ buf: Buffer, source?: string, sheetDigest?: string | null, sheetPath?: string }} Reuse
+ * @typedef {(event: string, data: object) => void} Emit
+ * @typedef {{ running: Promise<void> | null, again: boolean, emit: Emit, targets: Set<number> | null }} Runner
+ */
+
 const proofRenderer = () => require('../../../src/proof_renderer')
 const getSharp = () => require('../../../src/sharp_config').getSharp()
 
+/** @param {string} albumDir */
 const proofDir = (albumDir) => path.join(albumDir, 'proofs', 'pages')
+/**
+ * @param {string} albumDir
+ * @param {number} n
+ */
 const proofPath = (albumDir, n) => path.join(proofDir(albumDir), `live_page_${String(n).padStart(3, '0')}.jpg`)
 
+/** @param {string | null | undefined} file */
 async function optionalDigest(file) {
   if (!file) return null
   try {
     return await fileDigest(file)
   } catch (e) {
-    if (e.code === 'ENOENT') return null
+    if (/** @type {NodeJS.ErrnoException} */ (e).code === 'ENOENT') return null
     throw e
   }
 }
 
-/** Retain the exact file removed from a mutable proof name, including unexpected edits. */
+/**
+ * Retain the exact file removed from a mutable proof name, including unexpected edits.
+ * @param {string} albumDir
+ * @param {string} file
+ */
 async function preserveProof(albumDir, file) {
   await require('./output_paths').validateProofPaths(albumDir)
   const history = path.join(albumDir, 'proofs', '.album-studio-history')
@@ -57,25 +102,37 @@ async function preserveProof(albumDir, file) {
   try {
     await renameExclusive(file, target)
   } catch (e) {
-    if (e.code !== 'ENOENT') throw e
+    if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'ENOENT') throw e
   }
 }
 
+/**
+ * @param {Parameters<typeof spreadInputs>[0]} spread
+ * @param {Parameters<typeof spreadInputs>[1]} album
+ * @param {Workspace} ws
+ */
 function proofHash(spread, album, ws) {
   return inputsHash([PROOF_VERSION, MAX_EDGE], spread, album, ws)
 }
+/** @param {SpreadInputs} values */
 const proofInputHash = (values) => hashInputValues([PROOF_VERSION, MAX_EDGE], values)
 
 // ── manifest: what each proof file shows ────────────────────────────────────
 
-const manifests = new Map() // album folder → Promise<{ file, data, chain }>
+/** @type {Map<string, Promise<Manifest>>} album folder → its manifest */
+const manifests = new Map()
 
+/**
+ * @param {string} albumDir
+ * @returns {Promise<Manifest>}
+ */
 function manifestOf(albumDir) {
   if (!manifests.has(albumDir)) {
     manifests.set(
       albumDir,
       (async () => {
         const file = path.join(proofDir(albumDir), MANIFEST)
+        /** @type {ManifestData} */
         let data = { version: 1, spreads: {} }
         try {
           const d = JSON.parse(await fs.promises.readFile(file, 'utf8'))
@@ -87,9 +144,10 @@ function manifestOf(albumDir) {
       })(),
     )
   }
-  return manifests.get(albumDir)
+  return /** @type {Promise<Manifest>} */ (manifests.get(albumDir))
 }
 
+/** @param {Manifest} m */
 function saveManifest(m) {
   const text = JSON.stringify(m.data)
   const saved = m.chain.then(async () => {
@@ -100,6 +158,7 @@ function saveManifest(m) {
   return saved
 }
 
+/** @param {string} albumDir */
 async function freshManifest(albumDir) {
   await require('./output_paths').validateProofPaths(albumDir)
   const m = await manifestOf(albumDir)
@@ -114,15 +173,20 @@ async function freshManifest(albumDir) {
 /**
  * A rendered sheet's own image became spread n's proof: it is current until the spread changes,
  * or until the sheet is saved again from the editor (then the proof is redrawn from it).
+ * @param {AlbumRef} album
+ * @param {Workspace} ws
+ * @param {SpreadRef} spread
+ * @param {string} sheetPath
  * @param {{ proof?: string, expectedHash?: string, projectText?: string,
- *   lease?: { assertOwned: () => unknown, outputNamespace?: { assertFor: (folder: string) => unknown } } }} [options]
+ *   lease?: Lease }} [options]
+ * @returns {Promise<void>}
  */
 async function recordSheetProof(album, ws, spread, sheetPath, options = {}) {
   const { proof, expectedHash, projectText, lease } = options
   if (!lease)
     return require('./project').withProjectLease(
       album.file,
-      ({ lease: held }) =>
+      (/** @type {{ lease: Lease }} */ { lease: held }) =>
         recordSheetProof(album, ws, spread, sheetPath, { proof, expectedHash, projectText, lease: held }),
       { kind: 'sheet-proof' },
     )
@@ -161,7 +225,11 @@ async function recordSheetProof(album, ws, spread, sheetPath, options = {}) {
   await saveManifest(m)
 }
 
-/** A verified sheet composite decoded without retaining another full-size source copy. */
+/**
+ * A verified sheet composite decoded without retaining another full-size source copy.
+ * @param {string} sheetPath
+ * @param {string | null | undefined} digest
+ */
 async function bufferedSheetProof(sheetPath, digest) {
   const { psdPixels, MAX_PSD_SOURCE_BYTES } = require('./color')
   const bytes = await readVerifiedBuffer(sheetPath, digest || (await fileDigest(sheetPath)), MAX_PSD_SOURCE_BYTES)
@@ -181,7 +249,13 @@ async function bufferedSheetProof(sheetPath, digest) {
 
 // ── drawing ─────────────────────────────────────────────────────────────────
 
-/** Fit a photo layer to the canvas: frames may run off the page edge. */
+/**
+ * Fit a photo layer to the canvas: frames may run off the page edge.
+ * @param {SharpModule} sharp
+ * @param {Layer} layer
+ * @param {number} W
+ * @param {number} H
+ */
 async function clipToCanvas(sharp, layer, W, H) {
   const meta = await sharp(layer.input).metadata()
   const x0 = Math.max(0, -layer.left)
@@ -199,6 +273,8 @@ async function clipToCanvas(sharp, layer, W, H) {
 /**
  * A frame's stroke as a small SVG layer. Templates stroke the frame layer, and Photoshop draws a
  * clipping base's stroke over the photos clipped to it, so it goes right above the photo.
+ * @param {Pick<Frame, 'x' | 'y' | 'w' | 'h' | 'opacity' | 'stroke'>} frame
+ * @param {number} scale
  */
 function strokeLayer(frame, scale) {
   const s = frame.stroke
@@ -225,7 +301,12 @@ function strokeLayer(frame, scale) {
   return { input: Buffer.from(svg), left, top }
 }
 
-/** The file a photo is drawn from, and the turn it needs on top of the user's rotation. */
+/**
+ * The file a photo is drawn from, and the turn it needs on top of the user's rotation.
+ * @param {Photo} ph
+ * @param {{ developedDir: string, previewDir: string }} dirs
+ * @returns {Promise<{ file: string, rotation: number, sourceKey?: string, digest?: string }>}
+ */
 async function photoSource(ph, dirs) {
   if (ph.original && isRaw(ph.original)) {
     const r = await previewable(ph.original, dirs)
@@ -239,14 +320,14 @@ async function photoSource(ph, dirs) {
 /**
  * Which photo goes in which frame, as in the sheet: by frame name, H and V apart, photos in the
  * spread's order. Returned in drawing order.
- * @template {{ orient: string }} P
+ * @template {{ orient?: string }} P
  * @param {any[]} frames
  * @param {P[]} photos
  * @returns {{ frame: any, photo: P }[]}
  */
 function pairFrames(frames, photos) {
   const pairs = []
-  for (const orient of ['h', 'v']) {
+  for (const orient of /** @type {const} */ (['h', 'v'])) {
     const list = photos.filter((p) => p.orient === orient)
     const fr = framesByName(frames, orient)
     for (let i = 0; i < Math.min(fr.length, list.length); i++) pairs.push({ frame: fr[i], photo: list[i] })
@@ -257,6 +338,7 @@ function pairFrames(frames, photos) {
 /**
  * Where spread n's frames are (as fractions of the page, so the interface can lay them over any
  * size of preview) and which photo each one shows.
+ * @param {import('../../contracts/types').SpreadLayoutParams} params
  */
 async function spreadLayout({ album: albumPath, n }) {
   if (!albumPath) throw new Error('missing `album`')
@@ -276,8 +358,8 @@ async function spreadLayout({ album: albumPath, n }) {
   const art = await templateArt(s.template.file, MAX_EDGE)
   /** @type {Array<{ id: string, orient: 'h' | 'v' }>} */
   const photos = s.photoIds
-    .filter((id) => album.photos[id])
-    .map((id) => ({ id, orient: album.photos[id].orient === 'v' ? 'v' : 'h' }))
+    .filter((/** @type {string} */ id) => album.photos[id])
+    .map((/** @type {string} */ id) => ({ id, orient: album.photos[id].orient === 'v' ? 'v' : 'h' }))
   const byFrame = new Map(pairFrames(art.frames, photos).map((p) => [p.frame.z, p.photo.id]))
   const placed = new Set(byFrame.values())
   return {
@@ -302,35 +384,62 @@ async function spreadLayout({ album: albumPath, n }) {
   }
 }
 
-/** The template's art with its backdrop and masks frozen, unless the template moved on first. */
+/**
+ * The template's art with its backdrop and masks frozen, unless the template moved on first.
+ * @param {DrawSpread} spread
+ * @param {SpreadInputs} inputValues
+ * @param {SourceStage} sourceStage
+ * @param {boolean} buffered
+ * @typedef {Omit<TemplateArt, 'backdrop' | 'frames'> & { backdrop: string | Buffer | null,
+ *   frames: Array<Omit<Frame, 'mask'> & { mask: string | Buffer | null }> }} FrozenArt
+ * @returns {Promise<FrozenArt>}
+ */
 async function frozenArt(spread, inputValues, sourceStage, buffered) {
   const originalArt = await templateArt(
     spread.template.file,
     MAX_EDGE,
-    buffered ? { sourceDigest: inputValues[1] } : undefined,
+    buffered ? { sourceDigest: /** @type {string} */ (inputValues[1]) } : undefined,
   )
-  if (originalArt.sourceKey !== contentKey(spread.template.file, inputValues[1]))
+  if (originalArt.sourceKey !== contentKey(spread.template.file, /** @type {string} */ (inputValues[1])))
     throw new Error('The template changed before its proof snapshot was made.')
-  const art = { ...originalArt, frames: originalArt.frames.map((f) => ({ ...f })) }
-  if (art.backdrop) art.backdrop = await sourceStage.snapshot(art.backdrop, originalArt.artifactDigests[art.backdrop])
+  const art = /** @type {FrozenArt} */ ({ ...originalArt, frames: originalArt.frames.map((f) => ({ ...f })) })
+  if (art.backdrop)
+    art.backdrop = await sourceStage.snapshot(
+      /** @type {string} */ (art.backdrop),
+      originalArt.artifactDigests[/** @type {string} */ (art.backdrop)],
+    )
   for (const f of art.frames)
-    if (f.mask) f.mask = await sourceStage.snapshot(f.mask, originalArt.artifactDigests[f.mask])
+    if (f.mask)
+      f.mask = await sourceStage.snapshot(
+        /** @type {string} */ (f.mask),
+        originalArt.artifactDigests[/** @type {string} */ (f.mask)],
+      )
   return art
 }
 
-/** The spread's photos, each frozen, as the renderer takes them. */
+/**
+ * The spread's photos, each frozen, as the renderer takes them.
+ * @param {Pick<Spread, 'photoIds'>} spread
+ * @param {Pick<Album, 'path' | 'photos'>} album
+ * @param {Workspace} ws
+ * @param {SpreadInputs} inputValues
+ * @param {SourceStage} sourceStage
+ * @param {boolean} buffered
+ * @returns {Promise<ProofPhoto[]>}
+ */
 async function frozenPhotos(spread, album, ws, inputValues, sourceStage, buffered) {
   const dirs = {
     developedDir: path.join(ws.outputToken || path.join(album.path, 'exports'), '.album-studio', 'raw'),
     previewDir: path.join(cacheRoot(), 'raw-previews'),
   }
 
+  /** @type {ProofPhoto[]} */
   const photos = []
   for (const id of spread.photoIds) {
     const ph = album.photos[id]
     if (!ph) continue // gone from disk: its frame keeps the template's placeholder, as in the sheet
     const src = await photoSource(ph, dirs)
-    const expected = inputValues[2].find((v) => v[0] === id)[2]
+    const expected = /** @type {SpreadInputs[2][number]} */ (inputValues[2].find((v) => v[0] === id))[2]
     if (src.sourceKey && src.sourceKey !== contentKey(ph.original || ph.thumb, expected))
       throw new Error('The photo changed before its proof snapshot was made.')
     const frozen = await sourceStage.snapshot(src.file, src.digest || expected)
@@ -347,7 +456,14 @@ async function frozenPhotos(spread, album, ws, inputValues, sourceStage, buffere
   return photos
 }
 
-/** A page with layer edits, drawn by the shared renderer and published to `out`. */
+/**
+ * A page with layer edits, drawn by the shared renderer and published to `out`.
+ * @param {ProofRenderer} pr
+ * @param {{ template: string, backdrop: string | null | undefined, art: FrozenArt, photos: ProofPhoto[],
+ *   overlays: Overlays, background: string | null, layerEdits: Record<string, LayerEdit> }} page
+ * @param {PrivateStage} sourceStage
+ * @param {string} out
+ */
 async function drawLayeredProof(pr, page, sourceStage, out) {
   const { template, backdrop, art, photos, overlays, background, layerEdits } = page
   const tree = await require('../../../src/psd_layers').readPsdLayerTree(template)
@@ -374,7 +490,15 @@ async function drawLayeredProof(pr, page, sourceStage, out) {
   return { skipped: (r.skipped || []).map((s) => s.error) }
 }
 
-/** What the photos go on: the template's picture, else a plain page. */
+/**
+ * What the photos go on: the template's picture, else a plain page.
+ * @param {SharpModule} sharp
+ * @param {ProofRenderer} pr
+ * @param {string | Buffer | null | undefined} backdrop
+ * @param {number} W
+ * @param {number} H
+ * @param {string | null} background
+ */
 function proofBase(sharp, pr, backdrop, W, H, background) {
   if (backdrop) return sharp(backdrop, { failOn: 'none' }).resize(W, H, { fit: 'fill' })
   return sharp({
@@ -387,10 +511,17 @@ function proofBase(sharp, pr, backdrop, W, H, background) {
   }).png() // Raw pixels carry no format, and writeProof reads this back to lay the photos on.
 }
 
-/** Each frame's layers in drawing order, and what could not be drawn. */
+/**
+ * Each frame's layers in drawing order, and what could not be drawn.
+ * @param {SharpModule} sharp
+ * @param {ProofRenderer} pr
+ * @param {Array<{ frame: FrozenArt['frames'][number], photo: ProofPhoto }>} pairs
+ * @param {ReturnType<typeof import('../../../src/proof_renderer').proofDims>} dims
+ */
 async function drawFrames(sharp, pr, pairs, dims) {
+  /** @type {string[]} */
   const skipped = []
-  const renderFrame = async ({ frame, photo }) => {
+  const renderFrame = async (/** @type {(typeof pairs)[number]} */ { frame, photo }) => {
     if (frame.hidden) return [] // clipped to a hidden layer: hidden in the sheet too
     try {
       const layer = await pr.buildPhotoLayer(sharp, photo, frame, dims.scale, false)
@@ -410,17 +541,26 @@ async function drawFrames(sharp, pr, pairs, dims) {
         stroke && (await clipToCanvas(sharp, stroke, dims.width, dims.height)),
       ]
     } catch (e) {
-      skipped.push(e.message)
+      skipped.push(/** @type {Error} */ (e).message)
       return []
     }
   }
   const drawn = []
   // A bounded number of decoders avoids multiplying full-resolution pixel allocations.
   for (let i = 0; i < pairs.length; i += 3) drawn.push(...(await Promise.all(pairs.slice(i, i + 3).map(renderFrame))))
-  return { layers: drawn.flat().filter(Boolean), skipped }
+  return { layers: /** @type {Layer[]} */ (drawn.flat().filter(Boolean)), skipped }
 }
 
-/** Finishes the page: returned as a JPEG when buffered, otherwise published to `out`. */
+/**
+ * Finishes the page: returned as a JPEG when buffered, otherwise published to `out`.
+ * @param {import('sharp').Sharp} base
+ * @param {Layer[]} layers
+ * @param {SharpModule} sharp
+ * @param {string} out
+ * @param {PrivateStage} sourceStage
+ * @param {boolean} buffered
+ * @param {string[]} skipped
+ */
 async function writeProof(base, layers, sharp, out, sourceStage, buffered, skipped) {
   if (!buffered) await fs.promises.mkdir(path.dirname(out), { recursive: true })
   const page = layers.length ? sharp(await base.toBuffer()).composite(layers) : base
@@ -435,6 +575,10 @@ async function writeProof(base, layers, sharp, out, sourceStage, buffered, skipp
 
 /**
  * Draw spread `spread` to `out`.
+ * @param {DrawSpread} spread
+ * @param {Pick<Album, 'path' | 'photos'>} album
+ * @param {Workspace} ws
+ * @param {string | null} out
  * @param {{ buffered?: boolean, inputs?: Awaited<ReturnType<typeof spreadInputs>> }} [options]
  * @returns {Promise<{ skipped: string[], jpeg?: Buffer }>}
  */
@@ -444,24 +588,34 @@ async function drawProof(spread, album, ws, out, options = {}) {
   // ordinary interactive proofs need no persistent decoder copies or cleanup at all.
   const layerEdits = (ws.pageLayerEdits || {})[spread.n] || null
   if (buffered && layerEdits && Object.keys(layerEdits).length) return drawProof(spread, album, ws, out, { inputs })
-  const draw = async (sourceStage) => {
+  const draw = async (/** @type {SourceStage} */ sourceStage) => {
     const inputValues = inputs || (await spreadInputs(spread, album, ws))
-    const template = buffered ? null : await sourceStage.snapshot(spread.template.file, inputValues[1])
+    const template = buffered
+      ? null
+      : await sourceStage.snapshot(spread.template.file, /** @type {string} */ (inputValues[1]))
     const sharp = getSharp()
     const pr = proofRenderer()
     const n = spread.n
     const art = await frozenArt(spread, inputValues, sourceStage, buffered)
     const dims = pr.proofDims(art.width, art.height, MAX_EDGE)
     const photos = await frozenPhotos(spread, album, ws, inputValues, sourceStage, buffered)
-    const overlays = (ws.pageOverlays || {})[n] || []
+    const overlays = /** @type {Overlays} */ ((ws.pageOverlays || {})[n] || [])
     const background = (ws.pageBackgrounds || {})[n] || null
     const backdrop = art.backdrop || spread.template.preview
 
     // Template layers switched off or retyped: the shared proof renderer (src/proof_renderer.js)
     // rebuilds the page from the PSD's layer stack, so hand those spreads to it unchanged.
     if (layerEdits && Object.keys(layerEdits).length) {
-      const page = { template, backdrop, art, photos, overlays, background, layerEdits }
-      return drawLayeredProof(pr, page, sourceStage, out)
+      const page = /** @type {Parameters<typeof drawLayeredProof>[1]} */ ({
+        template,
+        backdrop,
+        art,
+        photos,
+        overlays,
+        background,
+        layerEdits,
+      })
+      return drawLayeredProof(pr, page, /** @type {PrivateStage} */ (sourceStage), /** @type {string} */ (out))
     }
 
     const base = proofBase(sharp, pr, backdrop, dims.width, dims.height, background)
@@ -470,7 +624,15 @@ async function drawProof(spread, album, ws, out, options = {}) {
     const svg = require('../../../src/overlay_render').buildOverlaySvg(overlays, dims.width, dims.height)
     if (svg) layers.push({ input: Buffer.from(svg), top: 0, left: 0 })
 
-    return writeProof(base, layers, sharp, out, sourceStage, buffered, skipped)
+    return writeProof(
+      base,
+      layers,
+      sharp,
+      /** @type {string} */ (out),
+      /** @type {PrivateStage} */ (sourceStage),
+      buffered,
+      skipped,
+    )
   }
   if (!buffered) return withPrivateStage(cacheRoot(), 'proof-sources-', draw)
   let total = 0
@@ -488,9 +650,12 @@ async function drawProof(spread, album, ws, out, options = {}) {
 
 // ── refreshing ──────────────────────────────────────────────────────────────
 
-const runners = new Map() // album folder → { running, again, emit }
+/** @type {Map<string, Runner>} album folder → its refresh in flight */
+const runners = new Map()
 let decoding = false
+/** @type {Array<(value: void) => void>} */
 const decoderWaiters = []
+/** @param {() => Promise<void>} work */
 async function previewDecoder(work) {
   if (decoding) await new Promise((resolve) => decoderWaiters.push(resolve))
   decoding = true
@@ -507,7 +672,7 @@ async function previewDecoder(work) {
  * Bring every proof of an album up to date, in the background. Calls made while a refresh runs
  * fold into one more pass, so a burst of edits costs one refresh, not one each.
  * @param {string} albumPath
- * @param {(event: string, data: object) => void} emit
+ * @param {Emit} emit
  * @param {{ spreads?: number[] }} [options]
  */
 function refreshProofs(albumPath, emit, { spreads } = {}) {
@@ -537,20 +702,30 @@ function refreshProofs(albumPath, emit, { spreads } = {}) {
 }
 
 /** Resolves when the album has no refresh running (for tests and shutdown). */
+/** @param {string} albumPath */
 async function proofsSettled(albumPath) {
   const r = runners.get(path.resolve(albumPath))
   while (r && r.running) await r.running
 }
 
+/**
+ * @template T
+ * @param {string} albumPath
+ * @param {(file: string, lease: Lease) => Promise<T>} work
+ */
 async function proofLease(albumPath, work) {
   return require('./project').withProjectLease(
     albumPath,
-    ({ file, lease }) =>
+    (/** @type {{ file: string, lease: Lease }} */ { file, lease }) =>
       require('./output_lock').withProjectOutputs(lease, () => work(file, lease), { kind: 'proof-refresh' }),
     { kind: 'proof-refresh' },
   )
 }
 
+/**
+ * @param {string} albumPath
+ * @param {Runner} r
+ */
 async function refreshOnce(albumPath, r) {
   // Capture the project quickly. Source verification and pixel decoding do not own the edit
   // queue; a newer project is detected before publication and rendered by the next pass.
@@ -586,8 +761,11 @@ async function refreshOnce(albumPath, r) {
       out = proofPath(album.path, n),
       started = Date.now(),
       re = reuse.get(n)
+    /** @type {string[]} */
     let skipped = [],
+      /** @type {Buffer | undefined} */
       jpeg,
+      /** @type {string | undefined} */
       source
     try {
       const layers = (ws.pageLayerEdits || {})[n]
@@ -597,7 +775,11 @@ async function refreshOnce(albumPath, r) {
           if (r.again) return
           if (re) jpeg = re.buf
           else if (t.fromSheet) jpeg = await bufferedSheetProof(t.fromSheet, t.sheetDigest)
-          else ({ skipped, jpeg } = await drawProof(t.s, album, ws, null, { buffered: true, inputs: t.inputs }))
+          else
+            ({ skipped, jpeg } = await drawProof(/** @type {DrawSpread} */ (t.s), album, ws, null, {
+              buffered: true,
+              inputs: t.inputs,
+            }))
         })
       }
       const published = await proofLease(album.file, async (_file, lease) => {
@@ -625,36 +807,48 @@ async function refreshOnce(albumPath, r) {
           stale()
           return false
         }
-        const ready = await withPrivateStage(path.dirname(out), '.proof-publication-', async (stage) => {
-          const staging = path.join(stage.path, 'proof.jpg')
-          if (jpeg) await fs.promises.writeFile(staging, jpeg, { flag: 'wx' })
-          else ({ skipped } = await drawProof(t.s, album, ws, staging, { inputs: t.inputs }))
-          await stage.register(staging)
-          // The legacy layer path still consumes snapshots under this lease.
-          if (
-            (await fs.promises.readFile(album.file, 'utf8')) !== projectText ||
-            (await proofHash(t.s, album, ws)) !== t.hash
-          ) {
-            stale()
-            return
-          }
-          const digest = await fileDigest(staging)
-          await lease.assertOwned()
-          await preserveProof(album.path, out)
-          await renameExclusive(staging, out)
-          stage.forget(staging)
-          m.data.spreads[n] = t.fromSheet
-            ? { id: t.s.id, hash: t.hash, digest, source: 'sheet', sheetPath: t.fromSheet, sheetDigest: t.sheetDigest }
-            : {
-                id: t.s.id,
-                hash: t.hash,
-                digest,
-                source: re ? re.source : 'live',
-                ...(re && re.source === 'sheet' ? { sheetDigest: re.sheetDigest, sheetPath: re.sheetPath } : {}),
-              }
-          source = m.data.spreads[n].source
-          return true
-        })
+        const ready = await withPrivateStage(
+          path.dirname(out),
+          '.proof-publication-',
+          async (/** @type {PrivateStage} */ stage) => {
+            const staging = path.join(stage.path, 'proof.jpg')
+            if (jpeg) await fs.promises.writeFile(staging, jpeg, { flag: 'wx' })
+            else
+              ({ skipped } = await drawProof(/** @type {DrawSpread} */ (t.s), album, ws, staging, { inputs: t.inputs }))
+            await stage.register(staging)
+            // The legacy layer path still consumes snapshots under this lease.
+            if (
+              (await fs.promises.readFile(album.file, 'utf8')) !== projectText ||
+              (await proofHash(t.s, album, ws)) !== t.hash
+            ) {
+              stale()
+              return
+            }
+            const digest = await fileDigest(staging)
+            await lease.assertOwned()
+            await preserveProof(album.path, out)
+            await renameExclusive(staging, out)
+            stage.forget(staging)
+            m.data.spreads[n] = t.fromSheet
+              ? {
+                  id: t.s.id,
+                  hash: t.hash,
+                  digest,
+                  source: 'sheet',
+                  sheetPath: t.fromSheet,
+                  sheetDigest: t.sheetDigest,
+                }
+              : {
+                  id: t.s.id,
+                  hash: t.hash,
+                  digest,
+                  source: re ? re.source : 'live',
+                  ...(re && re.source === 'sheet' ? { sheetDigest: re.sheetDigest, sheetPath: re.sheetPath } : {}),
+                }
+            source = m.data.spreads[n].source
+            return true
+          },
+        )
         if (!ready) return false
         await saveManifest(m)
         return true
@@ -671,13 +865,14 @@ async function refreshOnce(albumPath, r) {
       })
     } catch (error) {
       failed++
-      r.emit('proofs.failed', { album: album.path, n, error: error.message || String(error) })
-      if (error.code === 'PRIVATE_STAGE_BUDGET') break
+      r.emit('proofs.failed', { album: album.path, n, error: /** @type {Error} */ (error).message || String(error) })
+      if (/** @type {NodeJS.ErrnoException} */ (error).code === 'PRIVATE_STAGE_BUDGET') break
     }
   }
   if (!r.again) r.emit('proofs.idle', { album: album.path, rendered, failed })
 }
 
+/** @param {Record<string, ManifestEntry>} known */
 function knownPictures(known) {
   const byHash = new Map(),
     byId = new Map()
@@ -689,7 +884,14 @@ function knownPictures(known) {
   return { byHash, byId }
 }
 
-/** What spread `s` needs, given its manifest entry `e`; null when its picture stands. */
+/**
+ * What spread `s` needs, given its manifest entry `e`; null when its picture stands.
+ * @param {OpenedSpread} s
+ * @param {ManifestEntry | undefined} e
+ * @param {string | undefined} hash
+ * @param {Pick<Album, 'path'>} album
+ * @returns {Promise<Todo | null>}
+ */
 async function refreshTodo(s, e, hash, album) {
   if (!s.template) {
     // An empty spread has no picture: an old one would show photos it no longer has.
@@ -715,7 +917,16 @@ async function refreshTodo(s, e, hash, album) {
   return s.template.file ? { s, hash } : null
 }
 
-/** Finds a todo a picture to carry over, or the sheet to draw it from. */
+/**
+ * Finds a todo a picture to carry over, or the sheet to draw it from.
+ * @param {Todo} t
+ * @param {Record<string, ManifestEntry>} known
+ * @param {Map<string, number>} byId
+ * @param {Map<string, number>} byHash
+ * @param {OpenedAlbum} album
+ * @param {Workspace} ws
+ * @param {Map<number, Reuse>} reuse
+ */
 async function settleTodo(t, known, byId, byHash, album, ws, reuse) {
   const identityFrom = byId.get(t.s.id)
   const source = identityFrom && known[identityFrom]
@@ -752,6 +963,11 @@ async function settleTodo(t, known, byId, byHash, album, ws, reuse) {
   }
 }
 
+/**
+ * @param {string} albumPath
+ * @param {string} projectText
+ * @param {Set<number> | null | undefined} targets
+ */
 async function prepareRefresh(albumPath, projectText, targets) {
   await require('./output_paths').validateProofPaths(path.dirname(albumPath))
   const data = JSON.parse(projectText),

@@ -19,11 +19,30 @@ const { printSettings, printCanvas } = require('./print_settings')
 /** Pixels kept beyond what the frame needs, so the photo can be re-cropped later. */
 const { HEADROOM } = require('./render_recipe')
 
+/**
+ * A layer as the engine's `doc.inspect` lists it; `bounds` and `selectionBounds` are [x, y, w, h].
+ * @typedef {{
+ *   id: number,
+ *   name?: string,
+ *   bounds?: number[] | null,
+ *   hasMask?: boolean,
+ *   children?: EngineLayer[],
+ *   layers?: EngineLayer[],
+ * }} EngineLayer
+ */
+/** @typedef {{ rotation?: number, scale?: number, ox?: number, oy?: number }} PhotoEdit */
+
 // ── pure geometry (tested) ──────────────────────────────────────────────────
 
-/** Frame layers matching `pattern`, depth-first in document order, then sorted by name. */
+/**
+ * Frame layers matching `pattern`, depth-first in document order, then sorted by name.
+ * @param {EngineLayer[] | null | undefined} layers
+ * @param {string} pattern
+ */
 function findFrames(layers, pattern) {
+  /** @type {EngineLayer[]} */
   const out = []
+  /** @param {EngineLayer[] | null | undefined} list */
   const walk = (list) => {
     for (const l of list || []) {
       if (
@@ -40,7 +59,12 @@ function findFrames(layers, pattern) {
   return out.sort((a, b) => String(a.name).localeCompare(String(b.name)))
 }
 
-/** Which photo goes in which frame: landscape photos fill H frames in order, portrait V frames. */
+/**
+ * Which photo goes in which frame: landscape photos fill H frames in order, portrait V frames.
+ * @template {{ orient?: string }} P
+ * @param {EngineLayer[] | null | undefined} layers
+ * @param {P[]} photos
+ */
 function pairFrames(layers, photos) {
   const h = findFrames(layers, 'toolkithframe')
   const v = findFrames(layers, 'toolkitvframe')
@@ -72,6 +96,7 @@ function coverQuad(frame, photo, edit = {}) {
   const rh = Math.abs(photo.w * sin) + Math.abs(photo.h * cos)
   const zoom = Math.max(1, Number(edit.scale) || 1)
   const s = Math.max(frame.w / rw, frame.h / rh) * zoom
+  /** @param {unknown} v */
   const clamp = (v) => Math.max(-1, Math.min(1, Number(v) || 0))
   const ox = clamp(edit.ox)
   const oy = clamp(edit.oy)
@@ -80,11 +105,20 @@ function coverQuad(frame, photo, edit = {}) {
   const hw = photo.w / 2
   const hh = photo.h / 2
   // y points down, so this is a clockwise rotation on screen, as in Photoshop.
+  /**
+   * @param {number} x
+   * @param {number} y
+   */
   const corner = (x, y) => [cx + (x * cos - y * sin) * s, cy + (x * sin + y * cos) * s]
   return { quad: [corner(-hw, -hh), corner(hw, -hh), corner(hw, hh), corner(-hw, hh)], scale: s }
 }
 
-/** The factor to shrink a photo to before embedding (≤ 1): enough to cover its frame + headroom. */
+/**
+ * The factor to shrink a photo to before embedding (≤ 1): enough to cover its frame + headroom.
+ * @param {{ w: number, h: number }} frame
+ * @param {{ w: number, h: number }} photo
+ * @param {PhotoEdit} [edit]
+ */
 function embedScale(frame, photo, edit = {}) {
   const rotated = [90, 270].includes((((Number(edit.rotation) || 0) % 360) + 360) % 360)
   const pw = rotated ? photo.h : photo.w
@@ -93,11 +127,16 @@ function embedScale(frame, photo, edit = {}) {
   return Math.min(1, Math.max(frame.w / pw, frame.h / ph) * zoom * HEADROOM)
 }
 
+/** @param {number[] | null | undefined} b */
 const box = (b) => (b ? { x: b[0], y: b[1], w: b[2], h: b[3] } : null)
 
 // ── PhotoCraft steps ────────────────────────────────────────────────────────
 
-/** A frame's area. Fill-layer frames have no pixel bounds; their shape is the layer mask. */
+/**
+ * A frame's area. Fill-layer frames have no pixel bounds; their shape is the layer mask.
+ * @param {PhotoCraftSession} pc
+ * @param {EngineLayer} frame
+ */
 async function frameBox(pc, frame) {
   if (frame.bounds && !frame.hasMask) return box(frame.bounds)
   await pc.run('select.loadSelection', { channel: 'mask', layer: frame.id })
@@ -111,6 +150,11 @@ async function frameBox(pc, frame) {
   return { x: x0, y: y0, w: Math.min(b.x + b.w, m.x + m.w) - x0, h: Math.min(b.y + b.h, m.y + m.h) - y0 }
 }
 
+/**
+ * @param {EngineLayer[] | null | undefined} layers
+ * @param {number} id
+ * @returns {EngineLayer | null}
+ */
 function findLayer(layers, id) {
   for (const l of layers || []) {
     if (l.id === id) return l
@@ -205,7 +249,10 @@ async function buildSheet(pc, job) {
   }
 }
 
-/** Close every document in the session, last first (indices shift as documents close). */
+/**
+ * Close every document in the session, last first (indices shift as documents close).
+ * @param {PhotoCraftSession} pc
+ */
 async function closeAll(pc) {
   const list = await pc.call('session.list', {}).catch(() => null)
   const docs = (list && list.documents) || []
@@ -213,6 +260,7 @@ async function closeAll(pc) {
 }
 
 /** `Page_005` for spread 5: the name the Electron app's renders used, so files line up. */
+/** @param {number} n */
 const outputName = (n) => `Page_${String(n).padStart(3, '0')}`
 
 module.exports = { buildSheet, closeAll, pairFrames, coverQuad, embedScale, findFrames, outputName, HEADROOM }

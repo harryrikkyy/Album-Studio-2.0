@@ -14,8 +14,17 @@ const SHEET = /\.(jpe?g|png|psd|psb)$/i
 const THUMB_EDGE = 480
 const getSharp = () => require('../../../src/sharp_config').getSharp()
 /** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
+/** @typedef {import('../../contracts/types').RenameOp} RenameOp */
+/** @typedef {{ dev: string, ino: string, size: string, mtimeNs: string }} SheetIdentity */
+/** @typedef {{ from: string, to: string, identity: SheetIdentity, digest?: string }} PlannedRename */
+/** @typedef {{ from: string, to: string, tmp: string, identity: SheetIdentity, digest?: string }} RenameEntry */
+/** @typedef {{ version: number, folder: string, phase: string, entries: RenameEntry[] }} RenameJournal */
+/** @typedef {{ folders: Set<string>, tokens: Set<string> }} ProcessLocks */
 
-/** The JPEG preview Photoshop stores in a PSD's image resources (id 1036, or 1033), if any. */
+/**
+ * The JPEG preview Photoshop stores in a PSD's image resources (id 1036, or 1033), if any.
+ * @param {Buffer} buf
+ */
 function psdThumbnail(buf) {
   if (buf.length < 34 || buf.toString('latin1', 0, 4) !== '8BPS') return null
   let at = 26
@@ -39,6 +48,10 @@ function psdThumbnail(buf) {
   return null
 }
 
+/**
+ * @param {string} file
+ * @param {number} bytes
+ */
 async function readHead(file, bytes) {
   const fh = await fs.promises.open(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0))
   try {
@@ -50,7 +63,10 @@ async function readHead(file, bytes) {
   }
 }
 
-/** A small cached thumbnail of a sheet, and its pixel size. */
+/**
+ * A small cached thumbnail of a sheet, and its pixel size.
+ * @param {string} file
+ */
 async function thumbFor(file) {
   const ext = path.extname(file).toLowerCase()
   const dir = path.join(cacheRoot(), 'lab-thumbs')
@@ -58,10 +74,11 @@ async function thumbFor(file) {
     recipe = 'lab-preview-sharp480-jpeg78-v2-frozen'
   const identity = await sourceIdentity(file)
   const out = path.join(dir, `${derivedKey(sourceKey, recipe)}.jpg`)
-  return consumeSnapshot(file, sourceKey, dir, async (frozen) => {
+  return consumeSnapshot(file, sourceKey, dir, async (/** @type {string} */ frozen) => {
     const sharp = getSharp()
     let width
     let height
+    /** @type {string | Buffer | null} */
     let input = frozen
     if (ext === '.psd' || ext === '.psb') {
       const head = await readHead(frozen, 4 << 20)
@@ -94,7 +111,7 @@ async function thumbFor(file) {
       out,
       sourceKey,
       recipe,
-      (tmp) =>
+      (/** @type {string} */ tmp) =>
         sharp(input, { failOn: 'error' })
           .rotate()
           .resize(THUMB_EDGE, THUMB_EDGE, { fit: 'inside' })
@@ -107,7 +124,10 @@ async function thumbFor(file) {
   })
 }
 
-/** The sheets of a folder (JPEG, PNG, PSD, PSB), in natural name order. */
+/**
+ * The sheets of a folder (JPEG, PNG, PSD, PSB), in natural name order.
+ * @param {{ folder: string }} param0
+ */
 async function listSheets({ folder }) {
   if (!folder) throw new Error('missing `folder`')
   return withFolderLock(folder, false, async (canonical, journals) => {
@@ -116,6 +136,7 @@ async function listSheets({ folder }) {
   })
 }
 
+/** @param {string} folder */
 async function listSheetsUnlocked(folder) {
   const entries = await fs.promises.readdir(folder, { withFileTypes: true }).catch(() => {
     throw new Error(`The folder ${folder} isn’t there. The drive may be disconnected.`)
@@ -143,37 +164,53 @@ const JOURNAL = /^\.as-rename-([a-f0-9]{16})\.json$/
 const LOCK = '.as-lab-rename.lock'
 // Share locks even if a diagnostic reloads this module in the same helper process.
 const processLockKey = Symbol.for('album-studio.lab-rename-locks')
+/** @typedef {typeof globalThis & { [processLockKey]?: ProcessLocks }} LockHost */
+// Left as written: prettier would move the second cast from the assignment's target to the whole assignment.
+// prettier-ignore
 const processLocks =
-  globalThis[processLockKey] || (globalThis[processLockKey] = { folders: new Set(), tokens: new Set() })
+  /** @type {LockHost} */ (globalThis)[processLockKey] ||
+  (/** @type {LockHost} */ (globalThis)[processLockKey] = { folders: new Set(), tokens: new Set() })
 const folderLocks = processLocks.folders
 
+/** @param {fs.BigIntStats} st */
 function identity(st) {
   return { dev: String(st.dev), ino: String(st.ino), size: String(st.size), mtimeNs: String(st.mtimeNs) }
 }
 
+/** @param {string} file */
 async function hashFile(file) {
   const hash = crypto.createHash('sha256')
   for await (const chunk of fs.createReadStream(file)) hash.update(chunk)
   return hash.digest('hex')
 }
 
+/**
+ * @param {string} file
+ * @param {{ identity: SheetIdentity, digest?: string }} entry
+ */
 async function fileState(file, entry) {
   let st
   try {
     st = await fs.promises.lstat(file, { bigint: true })
   } catch (e) {
-    if (e.code === 'ENOENT') return 'missing'
+    if (/** @type {NodeJS.ErrnoException} */ (e).code === 'ENOENT') return 'missing'
     throw e
   }
   if (!st.isFile()) return 'foreign'
   const current = identity(st)
-  if (entry.identity.ino !== '0' && Object.keys(entry.identity).every((key) => current[key] === entry.identity[key]))
+  if (
+    entry.identity.ino !== '0' &&
+    /** @type {(keyof SheetIdentity)[]} */ (Object.keys(entry.identity)).every(
+      (key) => current[key] === entry.identity[key],
+    )
+  )
     return 'owned'
   // Copies on exFAT/SMB acquire a new inode. Their content must match the journaled source.
   if (entry.digest && current.size === entry.identity.size && (await hashFile(file)) === entry.digest) return 'owned'
   return 'foreign'
 }
 
+/** @param {string} folder */
 async function syncFolder(folder) {
   let handle
   try {
@@ -181,12 +218,21 @@ async function syncFolder(folder) {
     await handle.sync()
   } catch (e) {
     // Some removable/network filesystems do not implement directory fsync.
-    if (!['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EISDIR'].includes(e.code)) throw e
+    if (
+      !['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EISDIR'].includes(
+        /** @type {{ code: string }} */ (e).code,
+      )
+    )
+      throw e
   } finally {
     if (handle) await handle.close()
   }
 }
 
+/**
+ * @param {string} file
+ * @param {RenameJournal} journal
+ */
 async function saveJournal(file, journal, initial = false) {
   const out = initial ? file : `${file}.new`
   const handle = await fs.promises.open(out, initial ? 'wx' : 'w', 0o600)
@@ -200,6 +246,10 @@ async function saveJournal(file, journal, initial = false) {
   await syncFolder(path.dirname(file))
 }
 
+/**
+ * @param {string} file
+ * @param {RenameEntry} entry
+ */
 async function removeOwned(file, entry) {
   const state = await fileState(file, entry)
   if (state === 'foreign') throw new Error(`Recovery will not replace or delete the unrelated file ${file}.`)
@@ -209,14 +259,26 @@ async function removeOwned(file, entry) {
   }
 }
 
-/** Exclusive moves avoid rename() silently replacing a file created after preflight. */
+/**
+ * Exclusive moves avoid rename() silently replacing a file created after preflight.
+ * @param {string} from
+ * @param {string} to
+ * @param {RenameEntry} entry
+ * @param {RenameJournal} journal
+ * @param {string} journalFile
+ */
 async function moveExclusive(from, to, entry, journal, journalFile) {
   if ((await fileState(from, entry)) !== 'owned')
     throw new Error(`The sheet ${from} changed or disappeared during renaming.`)
   try {
     await fs.promises.link(from, to)
   } catch (e) {
-    if (!['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV', 'EMLINK'].includes(e.code)) throw e
+    if (
+      !['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV', 'EMLINK'].includes(
+        /** @type {{ code: string }} */ (e).code,
+      )
+    )
+      throw e
     // Preserve support for exFAT and SMB, which may not allow hard links. The digest is
     // flushed before copying so restart recovery can identify the complete copy.
     if (!entry.digest) {
@@ -242,24 +304,37 @@ async function moveExclusive(from, to, entry, journal, journalFile) {
   await syncFolder(path.dirname(from))
 }
 
+/**
+ * @param {string} file
+ * @param {unknown} error
+ */
 function recoveryError(file, error) {
   /** @type {RecoverableError} */
   const out = new Error(
     'Lab renaming needs recovery. ' +
       `Keep ${file} and reconnect the drive or resolve the reported file conflict, then reopen the folder. ` +
-      `${error.message}`,
+      `${/** @type {Error} */ (error).message}`,
     { cause: error },
   )
   out.recoveryJournal = file
   return out
 }
 
+/** @param {unknown} value */
 const plainName = (value) =>
   typeof value === 'string' && value !== '.' && value !== '..' && path.basename(value) === value && !BAD.test(value)
+/** @param {Record<string, unknown> | null | undefined} identity */
 const decimalIdentity = (identity) =>
   !!identity &&
-  ['dev', 'ino', 'size', 'mtimeNs'].every((k) => typeof identity[k] === 'string' && /^-?\d+$/.test(identity[k]))
+  ['dev', 'ino', 'size', 'mtimeNs'].every(
+    (k) => typeof identity[k] === 'string' && /^-?\d+$/.test(/** @type {string} */ (identity[k])),
+  )
 // A journal this module wrote: its own file name, version 1, this folder and a known phase.
+/**
+ * @param {string} folder
+ * @param {any} journal
+ * @param {RegExpMatchArray | null} match
+ */
 function validRenameJournal(folder, journal, match) {
   return (
     !!match &&
@@ -273,6 +348,11 @@ function validRenameJournal(folder, journal, match) {
 }
 // One staged sheet: plain names, the exact temporary name, a decimal identity, and digest
 // evidence wherever the file system reports no inode.
+/**
+ * @param {any} entry
+ * @param {number} i
+ * @param {RegExpMatchArray} match
+ */
 function validRenameEntry(entry, i, match) {
   return (
     !!entry &&
@@ -286,6 +366,11 @@ function validRenameEntry(entry, i, match) {
     !(entry.identity.ino === '0' && !entry.digest)
   )
 }
+/**
+ * @param {string} folder
+ * @param {string} file
+ * @param {any} journal
+ */
 function validateJournal(folder, file, journal) {
   const match = path.basename(file).match(JOURNAL)
   if (!validRenameJournal(folder, journal, match))
@@ -293,7 +378,7 @@ function validateJournal(folder, file, journal) {
   const sources = new Set()
   const targets = new Set()
   for (const [i, entry] of journal.entries.entries()) {
-    if (!validRenameEntry(entry, i, match))
+    if (!validRenameEntry(entry, i, /** @type {RegExpMatchArray} */ (match)))
       throw new Error('Invalid sheet entry in rename recovery journal; no files were moved.')
     if (sources.has(entry.from.toLowerCase()) || targets.has(entry.to.toLowerCase()))
       throw new Error('Duplicate sheet entries in rename recovery journal; no files were moved.')
@@ -302,7 +387,11 @@ function validateJournal(folder, file, journal) {
   }
 }
 
-/** Restore incomplete transactions before another rename or folder listing, including after restart. */
+/**
+ * Restore incomplete transactions before another rename or folder listing, including after restart.
+ * @param {string} folder
+ * @param {string} file
+ */
 async function recoverJournal(folder, file) {
   try {
     const journal = JSON.parse(await fs.promises.readFile(file, 'utf8'))
@@ -322,7 +411,7 @@ async function recoverJournal(folder, file) {
           } else if (committed === 'owned') await moveExclusive(to, tmp, entry, journal, file)
           else throw new Error(`Recovery cannot locate the sheet originally named ${entry.from}.`)
         } catch (e) {
-          failures.push(e.message)
+          failures.push(/** @type {Error} */ (e).message)
         }
       }
       if (failures.length) throw new Error(failures.join(' '))
@@ -343,7 +432,7 @@ async function recoverJournal(folder, file) {
         } else if (staged === 'owned') await moveExclusive(tmp, from, entry, journal, file)
         else throw new Error(`Recovery cannot locate the sheet originally named ${entry.from}.`)
       } catch (e) {
-        failures.push(e.message)
+        failures.push(/** @type {Error} */ (e).message)
       }
     }
     if (failures.length) throw new Error(failures.join(' '))
@@ -357,6 +446,7 @@ async function recoverJournal(folder, file) {
   }
 }
 
+/** @param {string} file */
 async function lockOwner(file) {
   try {
     const owner = JSON.parse(await fs.promises.readFile(file, 'utf8'))
@@ -367,15 +457,21 @@ async function lockOwner(file) {
       process.kill(owner.pid, 0)
       return true
     } catch (e) {
-      if (e.code !== 'ESRCH') return true
+      if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'ESRCH') return true
     }
     return false
   } catch (e) {
-    if (e.code === 'ENOENT') return null
+    if (/** @type {NodeJS.ErrnoException} */ (e).code === 'ENOENT') return null
     throw e
   }
 }
 
+/**
+ * @template T
+ * @param {string} folder
+ * @param {boolean} rename
+ * @param {(canonical: string, journals: string[]) => Promise<T>} work
+ */
 async function withFolderLock(folder, rename, work) {
   let canonical
   try {
@@ -388,6 +484,7 @@ async function withFolderLock(folder, rename, work) {
   const lockFile = path.join(canonical, LOCK)
   const token = crypto.randomBytes(8).toString('hex')
   let held = false
+  /** @type {RecoverableError | undefined} */
   let failure
   let result
   try {
@@ -411,20 +508,20 @@ async function withFolderLock(folder, rename, work) {
     }
     result = await work(canonical, journals)
   } catch (e) {
-    failure = e
+    failure = /** @type {RecoverableError} */ (e)
   } finally {
     try {
       if (held) await fs.promises.unlink(lockFile)
     } catch (e) {
-      if (e.code !== 'ENOENT') {
+      if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'ENOENT') {
         if (failure) {
           failure.recoveryLock = lockFile
-          failure.message += ` Folder lock cleanup also failed: ${e.message}`
+          failure.message += ` Folder lock cleanup also failed: ${/** @type {Error} */ (e).message}`
         } else {
           /** @type {RecoverableError} */
           const error = new Error(
             `The rename finished, but folder lock cleanup failed at ${lockFile}. ` +
-              `Reconnect the drive before retrying. ${e.message}`,
+              `Reconnect the drive before retrying. ${/** @type {Error} */ (e).message}`,
             { cause: e },
           )
           error.recoveryLock = lockFile
@@ -437,13 +534,14 @@ async function withFolderLock(folder, rename, work) {
     }
   }
   if (failure) throw failure
-  return result
+  return /** @type {T} */ (result)
 }
 
 /**
  * Rename sheets inside `folder`: `ops` [{fromPath, toBaseName}] keep each file's extension. Two
  * phases (every file to a temporary name, then to its new one), so swapping 00 and 01 works.
  * Returns the reverse operations, to undo it.
+ * @param {{ folder: string, ops: RenameOp[] }} param0
  */
 async function renameSheets({ folder, ops }) {
   if (!folder || !Array.isArray(ops)) throw new Error('missing `folder` or `ops`')
@@ -453,6 +551,11 @@ async function renameSheets({ folder, ops }) {
   })
 }
 
+/**
+ * @param {string} folder
+ * @param {string} canonical
+ * @param {RenameOp[]} ops
+ */
 async function renameSheetsUnlocked(folder, canonical, ops) {
   const plan = await planRenames(folder, canonical, ops)
   await refuseOverwrites(plan)
@@ -465,7 +568,12 @@ async function renameSheetsUnlocked(folder, canonical, ops) {
   }
 }
 
-// Every op's checks, in order, and the identity of each sheet that changes name.
+/**
+ * Every op's checks, in order, and the identity of each sheet that changes name.
+ * @param {string} folder
+ * @param {string} canonical
+ * @param {RenameOp[]} ops
+ */
 async function planRenames(folder, canonical, ops) {
   const plan = []
   const targets = new Set()
@@ -503,7 +611,10 @@ async function planRenames(folder, canonical, ops) {
   return plan
 }
 
-// A target that is an existing file not being renamed would be overwritten: refuse.
+/**
+ * A target that is an existing file not being renamed would be overwritten: refuse.
+ * @param {PlannedRename[]} plan
+ */
 async function refuseOverwrites(plan) {
   const moving = new Set(plan.map((p) => p.from.toLowerCase()))
   for (const p of plan) {
@@ -519,6 +630,10 @@ async function refuseOverwrites(plan) {
   }
 }
 
+/**
+ * @param {string} canonical
+ * @param {PlannedRename[]} plan
+ */
 function renameJournal(canonical, plan) {
   const stamp = crypto.randomBytes(8).toString('hex')
   const journalFile = path.join(canonical, `.as-rename-${stamp}.json`)
@@ -537,15 +652,23 @@ function renameJournal(canonical, plan) {
   return { journal, journalFile }
 }
 
-// Saves the journal, moves every sheet to its temporary name and then to its new one, and
-// restores the original names from the journal if any step fails.
+/**
+ * Saves the journal, moves every sheet to its temporary name and then to its new one, and
+ * restores the original names from the journal if any step fails.
+ * @param {string} canonical
+ * @param {RenameJournal} journal
+ * @param {string} journalFile
+ */
 async function applyRenames(canonical, journal, journalFile) {
   try {
     await saveJournal(journalFile, journal, true)
   } catch (e) {
     throw recoveryError(
       journalFile,
-      new Error(`No sheets were moved because the recovery journal could not be saved. ${e.message}`, { cause: e }),
+      new Error(
+        `No sheets were moved because the recovery journal could not be saved. ${/** @type {Error} */ (e).message}`,
+        { cause: e },
+      ),
     )
   }
   try {
@@ -567,9 +690,14 @@ async function applyRenames(canonical, journal, journalFile) {
     try {
       await recoverJournal(canonical, journalFile)
     } catch (recovery) {
-      throw recoveryError(journalFile, new Error(`${e.message} ${recovery.message}`, { cause: e }))
+      throw recoveryError(
+        journalFile,
+        new Error(`${/** @type {Error} */ (e).message} ${/** @type {Error} */ (recovery).message}`, { cause: e }),
+      )
     }
-    throw new Error(`Lab rename failed; the original names were restored. ${e.message}`, { cause: e })
+    throw new Error(`Lab rename failed; the original names were restored. ${/** @type {Error} */ (e).message}`, {
+      cause: e,
+    })
   }
 }
 

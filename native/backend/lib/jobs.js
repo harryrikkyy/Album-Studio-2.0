@@ -6,14 +6,28 @@ const { canonicalProject, acquireProjectLease, serializeProject } = require('./p
 const { recoverProject, readProjectSnapshot } = require('./project_transaction')
 const { validateProject } = require('./project_domain')
 const { acquireProjectOutputs, attachOutputLease } = require('./output_lock')
+/**
+ * @typedef {import('./project_lock').ProjectLease} ProjectLease
+ * @typedef {import('./output_lock').OutputLease} OutputLease
+ * @typedef {{ id: string, kind: string, requested: string, album: string | null, file: string | null,
+ *   project?: ProjectLease, outputs?: OutputLease, restoreOutput?: () => void }} JobLease
+ * @typedef {JobLease & { album: string, file: string, project: ProjectLease & { outputNamespace: OutputLease },
+ *   outputs: OutputLease, restoreOutput: () => void }} ReservedJob
+ */
+/** @type {JobLease | null} */
 let active = null
 
+/**
+ * @param {string} kind
+ * @param {string} album
+ */
 async function reserveJob(kind, album) {
   if (active)
     throw new Error(
       `An ${active.kind === 'export' ? 'export' : 'album render'} is already starting or running. ` +
         'Wait for it, or stop it.',
     )
+  /** @type {JobLease} */
   const lease = {
     id: crypto.randomUUID(),
     kind,
@@ -27,25 +41,31 @@ async function reserveJob(kind, album) {
     try {
       validateProject((await readProjectSnapshot(location.file)).data)
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error
     }
     lease.project = await serializeProject(location.file, () => acquireProjectLease(location, { kind }))
     lease.album = location.folder
     lease.file = location.file
-    await recoverProject(lease.file, { assertOwned: () => lease.project.assertOwned() })
+    await recoverProject(lease.file, {
+      assertOwned: () => /** @type {ProjectLease} */ (lease.project).assertOwned(),
+    })
     validateProject((await readProjectSnapshot(lease.file)).data)
     lease.outputs = await acquireProjectOutputs(lease.project, { kind, delivery: kind === 'export' })
     lease.restoreOutput = attachOutputLease(lease.project, lease.outputs)
-    return lease
-  } catch (error) {
+    return /** @type {ReservedJob} */ (lease)
+  } catch (/** @type {any} */ error) {
     try {
       await releaseJob(lease)
     } catch (release) {
-      error.message += ` ${release.message}`
+      error.message += ` ${/** @type {Error} */ (release).message}`
     }
     throw error
   }
 }
+/**
+ * @param {ReservedJob} lease
+ * @param {{ file: string, path: string, outputFolder?: string | null }} album
+ */
 async function identifyJob(lease, album) {
   if (active !== lease) throw new Error('The operation no longer owns its job lease.')
   const location = await canonicalProject(album.file)
@@ -54,6 +74,9 @@ async function identifyJob(lease, album) {
   await lease.outputs.assertFor(album.outputFolder || path.join(album.path, 'exports'), lease.kind === 'export')
   await lease.project.assertOwned()
 }
+/**
+ * @param {JobLease} lease
+ */
 async function releaseJob(lease) {
   let failure
   try {
@@ -69,7 +92,7 @@ async function releaseJob(lease) {
       try {
         await lease.project.release()
       } catch (error) {
-        if (failure) failure.message += ` ${error.message}`
+        if (failure) /** @type {Error} */ (failure).message += ` ${/** @type {Error} */ (error).message}`
         else failure = error
       }
     }
@@ -81,6 +104,10 @@ async function releaseJob(lease) {
 function activeJob() {
   return active
 }
+/**
+ * @param {unknown} requested
+ * @param {{ n: number }[]} spreads
+ */
 function spreadSelection(requested, spreads) {
   if (requested === undefined || requested === null) return null
   if (
@@ -92,6 +119,10 @@ function spreadSelection(requested, spreads) {
     throw new Error('Select existing spreads once each; an empty selection cannot start a job.')
   return new Set(requested)
 }
+/**
+ * @param {string} file
+ * @param {string} folder
+ */
 function assertProjectIdle(file, folder) {
   if (!active) return
   const keys = [file, folder].map((p) => path.resolve(p))

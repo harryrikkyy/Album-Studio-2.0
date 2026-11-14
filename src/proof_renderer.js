@@ -37,8 +37,63 @@ const { buildOverlaySvg, overlayCacheKey } = require('./overlay_render')
 // Layer move/scale geometry, unit-tested in test/editor_geometry.test.js.
 const { layerBox } = require('./editor_geometry')
 
+/**
+ * @typedef {typeof import('sharp')} SharpModule
+ * @typedef {import('sharp').Sharp} Pipeline
+ * @typedef {import('sharp').OverlayOptions} CompositeLayer
+ * @typedef {import('./shared/domain').Frame} Frame
+ * @typedef {import('./shared/domain').LayerEdit} LayerEdit
+ * @typedef {import('../native/contracts/types').SavedAdjust} Adjust
+ * @typedef {import('../native/contracts/types').SavedPlacement} Placement
+ * @typedef {Parameters<typeof buildOverlaySvg>[0][number]} OverlayLayer
+ * @typedef {{ x: number, y: number, w: number, h: number }} Box
+ * @typedef {{ width: number, height: number }} Dims  the output box the detail ops scale with
+ * @typedef {NonNullable<ReturnType<typeof adjustSliders>>} Sliders
+ * @typedef {{ x: number, y: number, confidence: number }} Focal  a focal point, as fractions of the photo
+ * @typedef {{
+ *   filePath: string | Buffer,
+ *   fallbackPath?: string | null,
+ *   orient?: string,
+ *   rotation?: number,
+ *   adjust?: Adjust | null,
+ *   placement?: Placement | null,
+ *   focal?: Focal | null,
+ *   fastEncode?: boolean,
+ * }} ProofPhoto  a photo as the job carries it; `filePath` may be the file's bytes
+ * @typedef {{ input: Buffer, top: number, left: number }} PhotoLayer
+ * @typedef {{
+ *   templatePath: string,
+ *   templatePreviewPath?: string | null,
+ *   frames: Frame[],
+ *   canvasWidth: number,
+ *   canvasHeight: number,
+ *   photos: ProofPhoto[],
+ *   outputPath: string,
+ *   maxEdge?: number,
+ *   smartCrop?: boolean,
+ *   overlays?: OverlayLayer[] | null,
+ *   pageBackground?: string | null,
+ *   layerEdits?: Record<string, LayerEdit> | null,
+ *   psdLayers?: unknown[] | null,
+ *   _hrMode?: boolean,
+ * }} ProofJob  see the header comment
+ * @typedef {Box & { png: string, effectiveOpacity: number }} PsdNode  a drawn template layer (the fields read here)
+ * @typedef {{
+ *   _layer: PsdNode,
+ *   _clipBase: PsdNode | null | undefined,
+ *   _clipBaseBox: (Box & { png: string }) | null,
+ *   _box: Box,
+ *   top: number,
+ *   left: number,
+ *   blend: import('sharp').Blend,
+ * }} PsdOp  one template layer waiting to be rasterised into a composite entry
+ */
+
 // '#rrggbb' → sharp's background object. Returns null for anything else so
 // callers fall back to their own default.
+/**
+ * @param {unknown} hex
+ */
 function parseHexColor(hex) {
   if (typeof hex !== 'string') return null
   const m = /^#([0-9a-fA-F]{6})$/.exec(hex.trim())
@@ -47,6 +102,7 @@ function parseHexColor(hex) {
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 }
 }
 
+/** @type {SharpModule | null} */
 let _sharp = null
 function getSharp() {
   if (_sharp) return _sharp
@@ -58,6 +114,9 @@ function getSharp() {
 
 // Hash key for the frame cache. Templates rarely change after authoring,
 // so we key on (path, mtime, size) and never invalidate beyond that.
+/**
+ * @param {string} templatePath
+ */
 function templateKey(templatePath) {
   try {
     const st = fs.statSync(templatePath)
@@ -69,6 +128,11 @@ function templateKey(templatePath) {
 
 // Compute the output dimensions for a proof: longest edge = maxEdge,
 // preserve aspect ratio.
+/**
+ * @param {number} canvasWidth
+ * @param {number} canvasHeight
+ * @param {number} maxEdge
+ */
 function proofDims(canvasWidth, canvasHeight, maxEdge) {
   const longest = Math.max(canvasWidth, canvasHeight)
   if (longest <= maxEdge) return { width: canvasWidth, height: canvasHeight, scale: 1 }
@@ -82,6 +146,10 @@ function proofDims(canvasWidth, canvasHeight, maxEdge) {
 
 // Sort frames by name like the JSX does, then split by orient. The h/v split
 // matches build_page.jsx so the placement order is identical.
+/**
+ * @template {{ name: string }} F
+ * @param {F[]} frames
+ */
 function partitionFrames(frames) {
   const h = []
   const v = []
@@ -120,6 +188,12 @@ function partitionFrames(frames) {
 //
 // Ordering is deliberate: greyscale → tone/colour → local contrast → detail.
 // Sharpening before a big contrast push would amplify halos.
+/**
+ * @param {SharpModule} sharp
+ * @param {Pipeline} pipeline
+ * @param {Adjust | null | undefined} adj
+ * @param {Dims} dims
+ */
 function applyAdjust(sharp, pipeline, adj, dims) {
   const sliders = adjustSliders(adj)
   if (!sliders) return pipeline
@@ -130,6 +204,9 @@ function applyAdjust(sharp, pipeline, adj, dims) {
 }
 
 // The adjustment's sliders with missing ones at 0, or null when none is set.
+/**
+ * @param {Adjust | null | undefined} adj
+ */
 function adjustSliders(adj) {
   if (!adj) return null
   const sliders = {
@@ -148,12 +225,20 @@ function adjustSliders(adj) {
 }
 
 // Greyscale first so the colour ops below tone the mono result.
+/**
+ * @param {Pipeline} pipeline
+ * @param {Sliders} sliders
+ */
 function greyscaleStage(pipeline, { bw }) {
   return bw ? pipeline.greyscale() : pipeline
 }
 
 // Brightness and saturation, then contrast, colour balance and fade folded
 // into one linear pass.
+/**
+ * @param {Pipeline} pipeline
+ * @param {Sliders} sliders
+ */
 function toneStage(pipeline, { exposure, saturation, contrast, warmth, tint, fade, bw }) {
   if (exposure || (saturation && !bw)) {
     pipeline = pipeline.modulate({
@@ -179,6 +264,11 @@ function toneStage(pipeline, { exposure, saturation, contrast, warmth, tint, fad
 
 // Local contrast. CLAHE's window is a fraction of the output box so the
 // effect covers the same real-world area at proof and export size.
+/**
+ * @param {Pipeline} pipeline
+ * @param {Sliders} sliders
+ * @param {Dims} dims
+ */
 function contrastStage(pipeline, { clarity }, dims) {
   if (!(clarity > 0 && dims && dims.width && dims.height)) return pipeline
   const win = Math.max(3, Math.round(Math.min(dims.width, dims.height) / 8))
@@ -190,6 +280,11 @@ function contrastStage(pipeline, { clarity }, dims) {
 }
 
 // Detail ops last. Radii scale with the box so proof and export match.
+/**
+ * @param {Pipeline} pipeline
+ * @param {Sliders} sliders
+ * @param {Dims} dims
+ */
 function detailStage(pipeline, { sharpen, blur }, dims) {
   const detailScale = dims && dims.height ? dims.height / 1000 : 1
   if (sharpen > 0) {
@@ -207,6 +302,11 @@ function detailStage(pipeline, { sharpen, blur }, dims) {
 // Reuses the SVG path already in the pipeline for overlays, so there is no
 // second imaging dependency. Strength is [-100, 100]: positive darkens the
 // corners, negative lightens them.
+/**
+ * @param {number} width
+ * @param {number} height
+ * @param {number} strength
+ */
 function vignetteSvg(width, height, strength) {
   const s = Math.max(-100, Math.min(100, strength))
   if (!s) return null
@@ -226,6 +326,10 @@ function vignetteSvg(width, height, strength) {
 // How a photo fills its frame. An explicit placement transform (on-canvas
 // zoom/pan) takes precedence over focal/cover. scale=1, ox=0, oy=0 reduces
 // exactly to cover-fit + centered, so this is a strict generalization.
+/**
+ * @param {ProofPhoto} photo
+ * @param {boolean} smartCrop
+ */
 function photoFit(photo, smartCrop) {
   const pl = photo.placement
   if (pl && ((pl.scale && pl.scale !== 1) || pl.ox || pl.oy)) return 'placement'
@@ -235,6 +339,13 @@ function photoFit(photo, smartCrop) {
 
 // The zoom/pan crop window in the oriented source (sW × sH): cover the frame
 // box, zoom in by the placement's scale, and pan by ox/oy in [-1, 1].
+/**
+ * @param {number} sW
+ * @param {number} sH
+ * @param {number} fW
+ * @param {number} fH
+ * @param {Placement} pl
+ */
 function placementCrop(sW, sH, fW, fH, pl) {
   const coverScale = Math.max(fW / sW, fH / sH)
   const s = coverScale * Math.max(1, pl.scale || 1)
@@ -251,6 +362,13 @@ function placementCrop(sW, sH, fW, fH, pl) {
 
 // The frame box's aspect cut from the oriented source (srcW × srcH), centred
 // on the focal point as far as the edges allow.
+/**
+ * @param {number} srcW
+ * @param {number} srcH
+ * @param {number} fW
+ * @param {number} fH
+ * @param {Focal} focal
+ */
 function focalCrop(srcW, srcH, fW, fH, focal) {
   const targetRatio = fW / fH
   let cropW, cropH
@@ -274,6 +392,14 @@ function focalCrop(srcW, srcH, fW, fH, focal) {
 // Build the per-photo composite layer: read photo, rotate by exif/explicit
 // rotation, scale to cover the frame box, center-crop to frame box.
 // Returns { input: Buffer, top, left }.
+/**
+ * @param {SharpModule} sharp
+ * @param {ProofPhoto} photo
+ * @param {Box} frame
+ * @param {number} scale
+ * @param {boolean} smartCrop
+ * @returns {Promise<PhotoLayer>}
+ */
 async function buildPhotoLayer(sharp, photo, frame, scale, smartCrop) {
   const fW = Math.max(1, Math.round(frame.w * scale))
   const fH = Math.max(1, Math.round(frame.h * scale))
@@ -314,8 +440,8 @@ async function buildPhotoLayer(sharp, photo, frame, scale, smartCrop) {
         const meta = await sharp(orientedBuf).metadata()
         const crop =
           fit === 'placement'
-            ? placementCrop(meta.width, meta.height, fW, fH, photo.placement)
-            : focalCrop(meta.width, meta.height, fW, fH, photo.focal)
+            ? placementCrop(meta.width, meta.height, fW, fH, /** @type {Placement} */ (photo.placement))
+            : focalCrop(meta.width, meta.height, fW, fH, /** @type {Focal} */ (photo.focal))
         pipe = sharp(orientedBuf).extract(crop).resize(fW, fH, { fit: 'fill' })
       } else {
         pipe = base.resize({
@@ -358,7 +484,7 @@ async function buildPhotoLayer(sharp, photo, frame, scale, smartCrop) {
   // Every source failed — re-throw the last libvips error with extra context
   // so the page-level handler can surface a useful toast.
   const tried = sources.map((s) => (typeof s === 'string' ? s.split('/').pop() : 'photo in memory')).join(' / ')
-  const err = new Error(`unreadable source [${tried}]: ${lastErr?.message || 'unknown'}`)
+  const err = new Error(`unreadable source [${tried}]: ${/** @type {Error | null} */ (lastErr)?.message || 'unknown'}`)
   err.cause = lastErr
   throw err
 }
@@ -366,7 +492,7 @@ async function buildPhotoLayer(sharp, photo, frame, scale, smartCrop) {
 /**
  * Render a single page composite proof.
  *
- * @param {object} job - See header comment for shape.
+ * @param {ProofJob} job - See header comment for shape.
  * @returns {Promise<{ ok: boolean, outputPath?: string, error?: string, ms: number, hash: string,
  *   skipped?: Array<{ frame: string, error: string }> }>}
  */
@@ -389,7 +515,7 @@ async function renderPageProof(job) {
 
     let base = backdrop(sharp, job, dims)
     const { frames, built, skipped } = await photoLayers(sharp, job, scale, smartCrop)
-    let layers = built.filter(Boolean)
+    let layers = /** @type {CompositeLayer[]} */ (built.filter(Boolean))
 
     // If the user turned template layers off (or faded them) in the Page
     // Editor, the flattened backdrop no longer represents the page — rebuild
@@ -430,7 +556,7 @@ async function renderPageProof(job) {
       skipped: skipped.length ? skipped : undefined,
     }
   } catch (err) {
-    return { ok: false, error: err.message, ms: Date.now() - t0, hash }
+    return { ok: false, error: /** @type {Error} */ (err).message, ms: Date.now() - t0, hash }
   }
 }
 
@@ -439,6 +565,11 @@ async function renderPageProof(job) {
 // are NOT hashed — they are a deterministic function of the template file
 // (templateKey already captures path+size+mtime), so including them was
 // redundant work on every page of a batch.
+/**
+ * @param {ProofJob} job
+ * @param {number} maxEdge
+ * @param {boolean} smartCrop
+ */
 function proofHash(job, maxEdge, smartCrop) {
   return crypto
     .createHash('sha1')
@@ -459,7 +590,7 @@ function proofHash(job, maxEdge, smartCrop) {
         sc: smartCrop ? 1 : 0,
         // Overlay text/shapes are baked into the output, so editing a caption has
         // to invalidate the cached page exactly like a photo edit does.
-        ov: overlayCacheKey(job.overlays),
+        ov: overlayCacheKey(/** @type {OverlayLayer[]} */ (job.overlays)),
         bg: job.pageBackground || 0,
         // Hiding a template layer changes the page without touching any photo,
         // so it has to invalidate the cached render like any other edit.
@@ -472,6 +603,11 @@ function proofHash(job, maxEdge, smartCrop) {
 
 // Backdrop: prefer the template's preview JPG if it exists, otherwise a
 // plain off-white canvas at the doc's aspect.
+/**
+ * @param {SharpModule} sharp
+ * @param {ProofJob} job
+ * @param {Dims} dims
+ */
 function backdrop(sharp, job, dims) {
   if (job.templatePreviewPath && fs.existsSync(job.templatePreviewPath)) {
     return sharp(job.templatePreviewPath, { failOn: 'none' }).resize(dims.width, dims.height, { fit: 'fill' })
@@ -489,6 +625,12 @@ function backdrop(sharp, job, dims) {
 // Every photo's layer, built at once: h photos into h frames, then v photos
 // into v frames. `built` holds a layer, or null for a skipped photo, per
 // entry of `frames`.
+/**
+ * @param {SharpModule} sharp
+ * @param {ProofJob} job
+ * @param {number} scale
+ * @param {boolean} smartCrop
+ */
 async function photoLayers(sharp, job, scale, smartCrop) {
   // Sort frames the same way JSX does: h frames first, then v frames.
   const { h: hFrames, v: vFrames } = partitionFrames(job.frames)
@@ -505,6 +647,7 @@ async function photoLayers(sharp, job, scale, smartCrop) {
   for (let i = 0; i < hPhotos.length && i < hFrames.length; i++) pairs.push({ photo: hPhotos[i], frame: hFrames[i] })
   for (let i = 0; i < vPhotos.length && i < vFrames.length; i++) pairs.push({ photo: vPhotos[i], frame: vFrames[i] })
 
+  /** @type {Array<{ frame: string, error: string }>} */
   const skipped = []
   const built = await Promise.all(
     pairs.map(({ photo, frame }) =>
@@ -521,6 +664,13 @@ async function photoLayers(sharp, job, scale, smartCrop) {
 // slotted in at its frame's position. `built` holds one entry per frame, null
 // where the photo was skipped, so a skipped photo never shifts the ones after
 // it into the wrong frame's place in the stack.
+/**
+ * @param {SharpModule} sharp
+ * @param {ProofJob} job
+ * @param {Frame[]} frames
+ * @param {Array<PhotoLayer | null>} built
+ * @param {number} scale
+ */
 async function stackLayers(sharp, job, frames, built, scale) {
   const { ops, frameOrder } = buildPsdStackOps(job.psdLayers, job.layerEdits, scale)
 
@@ -546,6 +696,9 @@ async function stackLayers(sharp, job, frames, built, scale) {
 // The page's overlays. Retyped template text draws through the same overlay
 // pipeline as any other caption, so there is only ever one text renderer in
 // this file.
+/**
+ * @param {ProofJob} job
+ */
 function pageOverlays(job) {
   const overlays = job.overlays || []
   if (!job.layerEdits || !job.psdLayers) return overlays
@@ -568,7 +721,7 @@ function pageOverlays(job) {
  *   - JPEG quality 92 instead of 82
  *   - Smart-crop is opt-in (default off) so HR exports stay deterministic
  *
- * @param {object} job - same shape as renderPageProof, plus `outputPath` is
+ * @param {ProofJob} job - same shape as renderPageProof, plus `outputPath` is
  *                       expected to be the final per-page path the renderer
  *                       would have produced (e.g. .../Page_001.jpg).
  */
@@ -595,6 +748,9 @@ async function renderFinalComposite(job) {
  * Photoshop applies at composite time — are absent. Unedited pages keep using
  * Photoshop's own flattened render.
  *
+ * @param {unknown[] | null | undefined} psdLayers
+ * @param {Record<string, LayerEdit> | null | undefined} layerEdits
+ * @param {number} scale
  * @returns {{ ops: any[], frameOrder: Map<string, number> }} ops in draw order,
  *   plus where each frame name falls within them
  */
@@ -640,6 +796,7 @@ function buildPsdStackOps(psdLayers, layerEdits, scale) {
 // Photoshop blend-mode names → the libvips operators sharp exposes. Modes with
 // no libvips equivalent (hue/saturation/colour/luminosity) fall back to normal
 // rather than to a wrong-but-similar operator.
+/** @type {Record<string, import('sharp').Blend>} */
 const PS_BLEND_TO_SHARP = {
   normal: 'over',
   multiply: 'multiply',
@@ -659,6 +816,10 @@ const PS_BLEND_TO_SHARP = {
  * Materialise one PSD layer op into a sharp composite entry: resize to the
  * output scale, apply layer opacity, and mask to its clip base if it is a
  * clipping mask.
+ *
+ * @param {SharpModule} sharp
+ * @param {PsdOp} op
+ * @param {number} scale
  */
 async function realisePsdOp(sharp, op, scale) {
   const node = op._layer
@@ -740,6 +901,10 @@ async function rasterizeOverlays(overlays, width, height, opts = {}) {
   return out
 }
 
+/**
+ * @param {ProofJob[]} jobs
+ * @param {(result: Awaited<ReturnType<typeof renderPageProof>>, done: number, total: number) => void} [onProgress]
+ */
 async function renderProofBatch(jobs, onProgress) {
   const results = []
   for (let i = 0; i < jobs.length; i++) {

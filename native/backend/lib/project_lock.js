@@ -8,15 +8,49 @@ const os = require('os')
 const path = require('path')
 const { execFile } = require('child_process')
 const exclusiveRename = require('./exclusive_rename')
-/** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
+/**
+ * @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError
+ * @typedef {{ file: string, folder: string }} ProjectLocation
+ * @typedef {string | { file: string, folder?: string }} ProjectInput A project folder or file, or a location.
+ * @typedef {ProjectLocation & { base: string }} LockContext
+ * @typedef {{ host: string, boot: string, start: string }} HostIdentity
+ * @typedef {{ tails: Map<string, Promise<void>>, host: Promise<HostIdentity> | null }} LeaseState
+ * @typedef {{
+ *   version: number,
+ *   file: string,
+ *   folder: string,
+ *   pid: number,
+ *   host: string,
+ *   boot: string,
+ *   start: string,
+ *   token: string,
+ *   kind: string,
+ *   createdAt: string
+ * }} OwnerRecord
+ * @typedef {{ owner: OwnerRecord, text: string, directory: fs.BigIntStats, record: fs.BigIntStats }} OwnerState
+ * @typedef {{ folder: string, owner: OwnerRecord, state: OwnerState }} Candidate
+ * @typedef {Awaited<ReturnType<typeof acquireProjectLease>> & {
+ *   outputNamespace?: import('./output_lock').OutputLease }} ProjectLease
+ * A lease inside withProjectOutputs, which attaches the output namespace to it before the work runs.
+ * @typedef {ProjectLease & { outputNamespace: import('./output_lock').OutputLease }} HeldProjectLease
+ */
 
 const MAX_OWNER = 16384
 const sharedKey = Symbol.for('album-studio.project-lease-state')
-const shared = globalThis[sharedKey] || (globalThis[sharedKey] = { tails: new Map(), host: null })
-const digest = (text) => crypto.createHash('sha256').update(text).digest('hex')
-const same = (a, b) => ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'].every((key) => a[key] === b[key])
+/** @type {LeaseState} */
+const shared =
+  /** @type {Record<symbol, LeaseState | undefined>} */ (globalThis)[sharedKey] ||
+  /** @type {LeaseState} */ (
+    /** @type {Record<symbol, LeaseState | undefined>} */ (globalThis)[sharedKey] = { tails: new Map(), host: null }
+  )
+const digest = (/** @type {string} */ text) => crypto.createHash('sha256').update(text).digest('hex')
+/** @typedef {(a: fs.BigIntStats, b: fs.BigIntStats) => boolean} SameStat */
+/** @type {SameStat} */
+const same = (a, b) =>
+  /** @type {const} */ (['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs']).every((key) => a[key] === b[key])
+/** @type {SameStat} */
 const sameNode = (a, b) => a.dev === b.dev && a.ino === b.ino
-const exists = (file) =>
+const exists = (/** @type {string} */ file) =>
   fs.promises.lstat(file).then(
     () => true,
     (error) => {
@@ -24,6 +58,10 @@ const exists = (file) =>
       throw error
     },
   )
+/**
+ * @param {string} message
+ * @param {string | null} lockPath
+ */
 function conflict(message, lockPath, code = 'PROJECT_BUSY') {
   /** @type {RecoverableError} */
   const error = new Error(`${message} Existing lock evidence has been preserved${lockPath ? ` at ${lockPath}` : ''}.`)
@@ -31,6 +69,10 @@ function conflict(message, lockPath, code = 'PROJECT_BUSY') {
   if (lockPath) error.lockPath = lockPath
   return error
 }
+/**
+ * @param {ProjectInput} input
+ * @returns {Promise<ProjectLocation>}
+ */
 async function canonicalProject(input) {
   const supplied = typeof input === 'string' ? input : input && input.file
   if (typeof supplied !== 'string' || !supplied)
@@ -41,7 +83,7 @@ async function canonicalProject(input) {
     info = await fs.promises.stat(candidate)
     file = await fs.promises.realpath(info.isDirectory() ? path.join(candidate, 'project.json') : candidate)
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') throw error
     const retained = await require('./project_transaction').recoveryLocation(input)
     if (!retained) throw error
     if (typeof input === 'object' && input.folder && (await fs.promises.realpath(input.folder)) !== retained.folder)
@@ -60,7 +102,13 @@ async function canonicalProject(input) {
   return { file, folder }
 }
 
-/** Callers first obtain canonicalProject; no settled promise tails are retained indefinitely. */
+/**
+ * Callers first obtain canonicalProject; no settled promise tails are retained indefinitely.
+ * @template T
+ * @param {string} file
+ * @param {() => T | Promise<T>} work
+ * @returns {Promise<T>}
+ */
 function serializeProject(file, work) {
   const key = path.resolve(file),
     previous = shared.tails.get(key) || Promise.resolve()
@@ -75,6 +123,11 @@ function serializeProject(file, work) {
   })
   return next
 }
+/**
+ * @param {string} binary
+ * @param {string[]} args
+ * @returns {Promise<string>}
+ */
 function command(binary, args) {
   return new Promise((resolve, reject) =>
     execFile(
@@ -85,6 +138,7 @@ function command(binary, args) {
     ),
   )
 }
+/** @param {string} file */
 async function boundedText(file, limit = MAX_OWNER) {
   const before = await fs.promises.lstat(file, { bigint: true })
   if (!before.isFile() || before.isSymbolicLink() || before.size > BigInt(limit) || before.nlink !== 1n)
@@ -116,6 +170,7 @@ async function boundedText(file, limit = MAX_OWNER) {
     await handle.close()
   }
 }
+/** @param {number} pid */
 async function processStart(pid) {
   if (process.platform === 'darwin') {
     const start = await command('/bin/ps', ['-p', String(pid), '-o', 'lstart='])
@@ -162,16 +217,30 @@ async function hostIdentity() {
     })
   return shared.host
 }
+/** @param {string} folder */
 async function syncDirectory(folder) {
   const handle = await fs.promises.open(folder, 'r')
   try {
     await handle.sync()
   } catch (error) {
-    if (!['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EISDIR'].includes(error.code)) throw error
+    if (
+      !(
+        /** @type {(string | undefined)[]} */ ([
+          'EINVAL',
+          'ENOTSUP',
+          'EOPNOTSUPP',
+          'ENOSYS',
+          'EPERM',
+          'EISDIR',
+        ]).includes(/** @type {NodeJS.ErrnoException} */ (error).code)
+      )
+    )
+      throw error
   } finally {
     await handle.close()
   }
 }
+/** @param {string} folder */
 async function realDirectory(folder, create = false) {
   if (create)
     await fs.promises.mkdir(folder, { mode: 0o700 }).catch((error) => {
@@ -184,6 +253,11 @@ async function realDirectory(folder, create = false) {
 }
 const OWNER_FIELDS = ['version', 'file', 'folder', 'pid', 'host', 'boot', 'start', 'token', 'kind', 'createdAt']
 // An owner record with exactly the expected fields, for this project file and folder.
+/**
+ * @param {any} owner
+ * @param {ProjectLocation} context
+ * @returns {owner is OwnerRecord}
+ */
 function validOwner(owner, context) {
   return (
     !!owner &&
@@ -203,6 +277,11 @@ function validOwner(owner, context) {
     Number.isFinite(Date.parse(owner.createdAt))
   )
 }
+/**
+ * @param {string} folder
+ * @param {LockContext} context
+ * @returns {Promise<OwnerState>}
+ */
 async function readOwner(folder, context) {
   const before = await realDirectory(folder)
   if (JSON.stringify((await fs.promises.readdir(folder)).sort()) !== '["owner.json"]')
@@ -220,6 +299,10 @@ async function readOwner(folder, context) {
     throw conflict('The project lock directory changed while reading it.', folder, 'PROJECT_LOCK_UNCERTAIN')
   return { owner, text: read.text, directory: before, record: read.identity }
 }
+/**
+ * @param {OwnerRecord} record
+ * @param {HostIdentity} local
+ */
 async function ownerAlive(record, local) {
   if (record.host !== local.host)
     throw conflict(
@@ -231,7 +314,7 @@ async function ownerAlive(record, local) {
   try {
     process.kill(record.pid, 0)
   } catch (error) {
-    if (error.code === 'ESRCH') return false
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ESRCH') return false
     throw conflict('The project lock process is live or its status is uncertain.', null, 'PROJECT_LOCK_UNCERTAIN')
   }
   let start
@@ -241,19 +324,22 @@ async function ownerAlive(record, local) {
     try {
       process.kill(record.pid, 0)
     } catch (error) {
-      if (error.code === 'ESRCH') return false
+      if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ESRCH') return false
     }
     throw conflict('The project lock process start identity is uncertain.', null, 'PROJECT_LOCK_UNCERTAIN')
   }
   return start === record.start
 }
-/** Whether a live process holds the lease on `input` now. Read-only: never creates, reclaims or waits. */
+/**
+ * Whether a live process holds the lease on `input` now. Read-only: never creates, reclaims or waits.
+ * @param {ProjectInput} input
+ */
 async function leaseHeld(input) {
   let canonical
   try {
     canonical = await canonicalProject(input)
   } catch (error) {
-    if (error.code === 'ENOENT') return false
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return false
     throw error
   }
   const base = `.album-studio-project-${digest(path.basename(canonical.file)).slice(0, 24)}`
@@ -262,6 +348,12 @@ async function leaseHeld(input) {
   if (!(await exists(lockPath))) return false
   return ownerAlive((await readOwner(lockPath, context)).owner, await hostIdentity())
 }
+/**
+ * @param {LockContext} context
+ * @param {HostIdentity} local
+ * @param {string} kind
+ * @returns {Promise<Candidate>}
+ */
 async function candidate(context, local, kind) {
   const token = crypto.randomBytes(32).toString('hex')
   const folder = await fs.promises.mkdtemp(path.join(context.folder, `${context.base}.candidate-`))
@@ -290,6 +382,11 @@ async function candidate(context, local, kind) {
   await syncDirectory(context.folder)
   return { folder, owner, state: await readOwner(folder, context) }
 }
+/**
+ * @param {string} folder
+ * @param {LockContext} context
+ * @param {OwnerState} expected
+ */
 async function sameOwner(folder, context, expected) {
   const actual = await readOwner(folder, context)
   if (
@@ -300,10 +397,16 @@ async function sameOwner(folder, context, expected) {
     throw conflict('Project lock ownership changed.', folder, 'PROJECT_LOCK_LOST')
   return actual
 }
+/**
+ * @param {string} from
+ * @param {string} to
+ * @param {LockContext} context
+ * @param {OwnerState} expected
+ */
 async function moveOwner(from, to, context, expected) {
   try {
     await exclusiveRename.renameExclusive(from, to)
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     // The bounded helper can report a timeout after its syscall completed. Resolve that
     // outcome through both names and the exact immutable owner, rather than retrying it.
     let completed = false
@@ -323,6 +426,12 @@ async function moveOwner(from, to, context, expected) {
     }
   }
 }
+/**
+ * @param {string} folder
+ * @param {LockContext} context
+ * @param {OwnerState} expected
+ * @param {string} reason
+ */
 async function retire(folder, context, expected, reason) {
   await sameOwner(folder, context, expected)
   const history = path.join(context.folder, '.album-studio-project-lock-history')
@@ -331,12 +440,14 @@ async function retire(folder, context, expected, reason) {
   await moveOwner(folder, target, context, expected)
   try {
     await sameOwner(target, context, expected)
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     // The exact captured directory remains intact. Restore only to a still-vacant name.
     try {
       await moveOwner(target, folder, context, expected)
     } catch (restore) {
-      error.message += ` Recovery evidence retained at ${target}; original path preserved: ${restore.message}`
+      error.message += ` Recovery evidence retained at ${target}; original path preserved: ${
+        /** @type {Error} */ (restore).message
+      }`
     }
     throw error
   }
@@ -344,6 +455,11 @@ async function retire(folder, context, expected, reason) {
   await syncDirectory(history)
   return target
 }
+/**
+ * @param {Candidate} candidate
+ * @param {string} target
+ * @param {LockContext} context
+ */
 async function publish(candidate, target, context) {
   await sameOwner(candidate.folder, context, candidate.state)
   await moveOwner(candidate.folder, target, context, candidate.state)
@@ -352,6 +468,7 @@ async function publish(candidate, target, context) {
   return state
 }
 
+/** @param {unknown} kind */
 function assertLeaseKind(kind) {
   if (typeof kind !== 'string' || !kind || kind.length > 80 || [...kind].some((c) => c.charCodeAt(0) < 32))
     throw new Error('A project lease needs a short operation kind.')
@@ -359,6 +476,14 @@ function assertLeaseKind(kind) {
 // The lock's owner has died: under a reclamation guard, retire it and publish this owner instead.
 // Returns the published owner state, if any, and the failure to report: a guard that can't be
 // released joins an earlier failure. The caller needs held even when this failed, to say so.
+/**
+ * @param {LockContext} context
+ * @param {HostIdentity} local
+ * @param {Candidate} prepared
+ * @param {string} lockPath
+ * @param {(operation: string) => Promise<Candidate>} takeGuard
+ * @param {(guard: Candidate) => Promise<string>} releaseGuard
+ */
 async function reclaimStaleOwner(context, local, prepared, lockPath, takeGuard, releaseGuard) {
   const observed = await readOwner(lockPath, context)
   if (await ownerAlive(observed.owner, local))
@@ -372,24 +497,33 @@ async function reclaimStaleOwner(context, local, prepared, lockPath, takeGuard, 
     await retire(lockPath, context, current, 'stale')
     held = await publish(prepared, lockPath, context)
   } catch (error) {
-    failure = error
+    failure = /** @type {Error} */ (error)
   }
   try {
     await releaseGuard(guard)
   } catch (error) {
-    if (failure) failure.message += ` Guard recovery failed: ${error.message}`
-    else failure = error
+    if (failure) failure.message += ` Guard recovery failed: ${/** @type {Error} */ (error).message}`
+    else failure = /** @type {Error} */ (error)
   }
   return { held, failure }
 }
 // After a failed acquisition: retire this attempt's unused owner if it still exists, and name the
 // lock (and any owner this attempt did acquire) in the error.
+/**
+ * @param {RecoverableError} error
+ * @param {Candidate} prepared
+ * @param {LockContext} context
+ * @param {OwnerState | null} held
+ * @param {string} lockPath
+ */
 async function retireUnusedOwner(error, prepared, context, held, lockPath) {
   if (await exists(prepared.folder).catch(() => false)) {
     try {
       await retire(prepared.folder, context, prepared.state, 'unused')
     } catch (retirement) {
-      error.message += ` Unused owner evidence remains at ${prepared.folder}: ${retirement.message}`
+      error.message += ` Unused owner evidence remains at ${prepared.folder}: ${
+        /** @type {Error} */ (retirement).message
+      }`
     }
   }
   if (!error.lockPath) error.lockPath = lockPath
@@ -397,6 +531,10 @@ async function retireUnusedOwner(error, prepared, context, held, lockPath) {
   return error
 }
 
+/**
+ * @param {ProjectInput} input
+ * @param {{ kind?: string }} [options]
+ */
 async function acquireProjectLease(input, { kind = 'project' } = {}) {
   assertLeaseKind(kind)
   const canonical = await canonicalProject(input),
@@ -406,9 +544,9 @@ async function acquireProjectLease(input, { kind = 'project' } = {}) {
     lockPath = path.join(context.folder, `${context.base}.lock`),
     guardPath = `${lockPath}.reclaim`
   const prepared = await candidate(context, local, kind)
-  let held = null,
+  let held = /** @type {OwnerState | null} */ (null),
     released = false,
-    releasePromise = null
+    releasePromise = /** @type {Promise<void> | null} */ (null)
   const assertFolder = async () => {
     if (
       !sameNode(initialFolder, await realDirectory(context.folder)) ||
@@ -416,12 +554,16 @@ async function acquireProjectLease(input, { kind = 'project' } = {}) {
     )
       throw conflict('The album directory or project path changed.', lockPath, 'PROJECT_LOCK_LOST')
   }
-  const takeGuard = async (operation) => {
+  const takeGuard = async (/** @type {string} */ operation) => {
     const guard = await candidate(context, local, operation)
     try {
       await publish(guard, guardPath, context)
     } catch (error) {
-      if (['EEXIST', 'ENOTEMPTY'].includes(error.code))
+      if (
+        /** @type {(string | undefined)[]} */ (['EEXIST', 'ENOTEMPTY']).includes(
+          /** @type {NodeJS.ErrnoException} */ (error).code,
+        )
+      )
         throw conflict(
           'Project lock recovery or release is already in progress or was interrupted. ' +
             'Inspect its preserved reclamation guard before retrying.',
@@ -431,7 +573,7 @@ async function acquireProjectLease(input, { kind = 'project' } = {}) {
     }
     return guard
   }
-  const releaseGuard = (guard) => retire(guardPath, context, guard.state, 'guard')
+  const releaseGuard = (/** @type {Candidate} */ guard) => retire(guardPath, context, guard.state, 'guard')
   try {
     if (await exists(guardPath))
       throw conflict(
@@ -442,7 +584,14 @@ async function acquireProjectLease(input, { kind = 'project' } = {}) {
     try {
       held = await publish(prepared, lockPath, context)
     } catch (error) {
-      if (!['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw error
+      if (
+        !(
+          /** @type {(string | undefined)[]} */ (['EEXIST', 'ENOTEMPTY']).includes(
+            /** @type {NodeJS.ErrnoException} */ (error).code,
+          )
+        )
+      )
+        throw error
       const reclaimed = await reclaimStaleOwner(context, local, prepared, lockPath, takeGuard, releaseGuard)
       held = reclaimed.held
       if (reclaimed.failure) throw reclaimed.failure
@@ -451,13 +600,13 @@ async function acquireProjectLease(input, { kind = 'project' } = {}) {
     if (await exists(guardPath)) {
       // A reclaimer won the gap between the initial guard check and publication. No caller
       // work has begun. Retire only this complete owner and fail closed while it finishes.
-      await retire(lockPath, context, held, 'contended')
+      await retire(lockPath, context, /** @type {OwnerState} */ (held), 'contended')
       held = null
       throw conflict('Project lock recovery raced acquisition; retry when it finishes.', guardPath)
     }
-    await sameOwner(lockPath, context, held)
+    await sameOwner(lockPath, context, /** @type {OwnerState} */ (held))
   } catch (error) {
-    throw await retireUnusedOwner(error, prepared, context, held, lockPath)
+    throw await retireUnusedOwner(/** @type {RecoverableError} */ (error), prepared, context, held, lockPath)
   }
   const lease = {
     ...canonical,
@@ -467,7 +616,7 @@ async function acquireProjectLease(input, { kind = 'project' } = {}) {
     async assertOwned() {
       if (released) throw conflict('This project lease has already been released.', lockPath, 'PROJECT_LOCK_LOST')
       await assertFolder()
-      await sameOwner(lockPath, context, held)
+      await sameOwner(lockPath, context, /** @type {OwnerState} */ (held))
       if (await exists(guardPath))
         throw conflict(
           'Project ownership is being recovered or released; wait before publishing.',
@@ -480,20 +629,20 @@ async function acquireProjectLease(input, { kind = 'project' } = {}) {
       if (releasePromise) return releasePromise
       releasePromise = (async () => {
         await assertFolder()
-        await sameOwner(lockPath, context, held)
+        await sameOwner(lockPath, context, /** @type {OwnerState} */ (held))
         const guard = await takeGuard('lease-release')
         let failure
         try {
-          await retire(lockPath, context, held, 'released')
+          await retire(lockPath, context, /** @type {OwnerState} */ (held), 'released')
           released = true
         } catch (error) {
-          failure = error
+          failure = /** @type {Error} */ (error)
         }
         try {
           await releaseGuard(guard)
         } catch (error) {
-          if (failure) failure.message += ` Guard release failed: ${error.message}`
-          else failure = error
+          if (failure) failure.message += ` Guard release failed: ${/** @type {Error} */ (error).message}`
+          else failure = /** @type {Error} */ (error)
         }
         if (failure) throw failure
       })()

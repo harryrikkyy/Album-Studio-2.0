@@ -22,9 +22,17 @@ async function sourceDigest(file) {
 }
 
 /**
+ * What a spread's sheet is made from, in the order spreadInputs lists it: the template file and its digest (both
+ * null when the spread has no template), each photo as [id, file, digest, orientation, rotation, placement,
+ * adjustments], then the spread's overlays, layer edits and background.
+ * @typedef {[string | null, string | null, Array<[string, string | null | undefined, string, ...unknown[]]>,
+ *   unknown, unknown, unknown]} SpreadInputs
+ */
+/**
  * @param {Pick<import('../../contracts/types').Spread, 'n' | 'photoIds' | 'template'>} spread
  * @param {Pick<import('../../contracts/types').Album, 'photos'>} album
  * @param {import('../../../src/shared/domain').ProjectData} ws
+ * @returns {Promise<SpreadInputs>}
  */
 async function spreadInputs(spread, album, ws) {
   const n = spread.n
@@ -32,7 +40,7 @@ async function spreadInputs(spread, album, ws) {
     spread.photoIds.map(async (id) => {
       const p = album.photos[id]
       const file = p && (p.original || p.thumb)
-      return [
+      return /** @type {SpreadInputs[2][number]} */ ([
         id,
         file,
         await sourceDigest(file),
@@ -40,7 +48,7 @@ async function spreadInputs(spread, album, ws) {
         (ws.imageRotations || {})[id] || 0,
         (ws.imagePlacements || {})[id] || null,
         (ws.imageAdjustments || {})[id] || null,
-      ]
+      ])
     }),
   )
   const tpl = spread.template && spread.template.file
