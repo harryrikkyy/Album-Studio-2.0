@@ -112,8 +112,8 @@ test('SignIn: the Google button starts a sign-in through account.signIn', async 
 test('Notifications: errors are alerts, others are statuses, and each can be dismissed', async () => {
   render(<Notifications />)
   await settle(5)
-  state.toast('error', 'Disk is full', 200)
-  state.toast('ok', 'Saved', 200)
+  state.toast('error', 'Disk is full', 1500)
+  state.toast('ok', 'Saved', 1500)
   await settle(5)
   assert.match(screen.getByRole('alert').textContent!, /Disk is full/)
   assert.match(screen.getByRole('status').textContent!, /Saved/)

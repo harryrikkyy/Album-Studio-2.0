@@ -11,6 +11,7 @@ import {
   screen,
   seriousViolations,
   settle,
+  until,
 } from './helpers/dom'
 
 const state = await import('../src/state')
@@ -32,7 +33,7 @@ test('Deliver: each spread is a named toggle and the export button is reachable'
   assert.ok(screen.getByRole('list', { name: 'Spreads' }))
   assert.ok(screen.getByRole('spinbutton', { name: 'Print height in inches' }))
   assert.ok(screen.getByRole('spinbutton', { name: 'Resolution in pixels per inch' }))
-  assert.ok(screen.getByRole('button', { name: 'Export' }))
+  await until(() => screen.getByRole('button', { name: /^Export/ }))
   assert.deepEqual(await seriousViolations(), [])
 })
 

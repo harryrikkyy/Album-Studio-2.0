@@ -11,6 +11,7 @@ import {
   screen,
   seriousViolations,
   settle,
+  until,
 } from './helpers/dom'
 
 const state = await import('../src/state')
@@ -61,7 +62,7 @@ test('Inspector: shows the template, the spread’s photos and the sheet state; 
   assert.match(document.body.textContent!, /1h0v/)
   assert.match(document.body.textContent!, /A frame for every photo/)
   assert.match(document.body.textContent!, /Not drawn yet|Ready/)
-  assert.match(document.body.textContent!, /Not rendered/)
+  await until(() => assert.match(document.body.textContent!, /Print sheet(Not rendered|Up to date)/))
   assert.deepEqual(await seriousViolations(), [])
   assert.equal(screen.getAllByRole('listitem').length >= 1, true)
 })

@@ -21,6 +21,8 @@ export function eventExample(name: string, over: Record<string, unknown> = {}) {
 
 type Handler = (params: Record<string, unknown>) => unknown
 const handlers = new Map<string, Handler>()
+/** Requests the shell has been asked and not yet answered: waiting helpers watch it. */
+export const inflight = { count: 0 }
 export const requests: { method: string; params: Record<string, unknown> }[] = []
 
 /** Answer `method` with `reply` (a value, or a function of the request's params); throw to fail the call. */
@@ -41,15 +43,20 @@ w.ipc = {
   postMessage(text: string) {
     const { id, method, params } = JSON.parse(text)
     requests.push({ method, params })
+    inflight.count++
     queueMicrotask(() => {
-      try {
-        const handler = handlers.get(method)
-        const result = handler ? handler(params) : examples[method]?.[1]
-        if (result === undefined && !handler && !examples[method]) throw new Error(`no fixture for ${method}`)
-        w.__asReply?.({ id, ok: true, result })
-      } catch (e) {
-        w.__asReply?.({ id, ok: false, error: (e as Error).message, code: 'TEST_FAILURE' })
-      }
+      void (async () => {
+        try {
+          const handler = handlers.get(method)
+          const result = handler ? await handler(params) : examples[method]?.[1]
+          if (result === undefined && !handler && !examples[method]) throw new Error(`no fixture for ${method}`)
+          w.__asReply?.({ id, ok: true, result })
+        } catch (e) {
+          w.__asReply?.({ id, ok: false, error: (e as Error).message, code: 'TEST_FAILURE' })
+        } finally {
+          inflight.count--
+        }
+      })()
     })
   },
 }

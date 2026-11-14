@@ -44,6 +44,10 @@ test('main: ⌘2 and ⌘5 go to places; arrows change spread; T opens templates,
   assert.equal(state.spreadIndex.value, 0)
   key('ArrowRight')
   assert.equal(state.spreadIndex.value, 1)
+  state.frameAdjusting.value = 'photo-1'
+  key('ArrowRight')
+  assert.equal(state.spreadIndex.value, 1, 'while a photo is being moved in its frame, arrows are not spread keys')
+  state.frameAdjusting.value = null
   key('t')
   assert.equal(state.templateBrowserOpen.value, true)
   key('Escape')

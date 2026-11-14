@@ -124,6 +124,8 @@ test('Frame adjuster: slider and wheel zoom, drag moves, Fit resets, Enter keeps
   assert.ok(Number(zoom.value) > 1, 'scrolling up zooms in')
   fireEvent.wheel(group, { deltaY: 4000, ctrlKey: true })
   assert.equal(Number(zoom.value), 1, 'zoom never goes below the plain fit')
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  assert.equal(done.at(-1), null, 'zooming out past the fit stays at the fit, which places nothing')
   fireEvent.input(zoom, { target: { value: '9' } })
   assert.equal(Number(zoom.value), 5, 'and never above the maximum')
   fireEvent.pointerDown(group, { clientX: 100, clientY: 100, pointerId: 1 })
@@ -140,7 +142,7 @@ test('Frame adjuster: slider and wheel zoom, drag moves, Fit resets, Enter keeps
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   assert.equal(cancelled, 1)
   fireEvent.dblClick(group)
-  assert.equal(done.length, 3)
+  assert.equal(done.length, 4)
   fireEvent(group, new Event('gesturestart', { cancelable: true }))
   const change = new Event('gesturechange', { cancelable: true }) as Event & { scale: number }
   change.scale = 2
