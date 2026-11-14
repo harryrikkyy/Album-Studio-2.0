@@ -1,5 +1,5 @@
 {
-  "// note": "Every backend runtime file with null checks (phase 4a). Implicit any and untyped catch variables stay allowed until strict checking (phase 4d); files marked // @ts-check also pass tsconfig.json's strict check.",
+  "// note": "Every backend runtime file, checked with the root configuration's full strict mode (null checks, no implicit any, no untyped catch variables) since phase 4d; files marked // @ts-check also pass tsconfig.json's check.",
   "extends": "./tsconfig.json",
-  "compilerOptions": { "checkJs": true, "noImplicitAny": false, "useUnknownInCatchVariables": false }
+  "compilerOptions": { "checkJs": true }
 }
