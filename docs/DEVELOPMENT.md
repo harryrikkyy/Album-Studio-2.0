@@ -8,7 +8,9 @@ How to build, run and test Album Studio. A fresh clone should be productive from
 - Node.js 22.23.3 and npm, for the helper's tests and the interface's build. The packaged app
   carries its own Node.js.
 - Rust/Cargo 1.99.0 through rustup, for the pinned shell and PhotoCraft engine.
-- Poppler (`brew install poppler`) for the required independent PDF colour test.
+- Poppler 26.10.0 for the required independent PDF colour test. CI pins this version, because
+  26.12.0 renders one CMYK patch differently and fails the test; `brew install poppler` gives
+  the newest release, so see `.github/workflows/ci.yml` for how CI installs 26.10.0.
 - The exact PhotoCraft revision reconstructed at `native/photocraft`. It is a separate,
   ignored repository. Setup verifies existing source and never resets it.
 
