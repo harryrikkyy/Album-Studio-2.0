@@ -14,12 +14,12 @@ Re-scored after every phase from measurements; an area that misses its target sa
 | Testing | 8 | 9 | 9.5 |
 | UI code | 7.5 | 9 | 9 |
 | Tooling & CI | 7.5 | 9.5 | 9.5 |
-| Data integrity & reliability | 8 | 8.5 | 9 |
+| Data integrity & reliability | 8 | 9 | 9 |
 | Readability | 5.5 | 9 | 9 |
 | Security & licensing | 7.5 | 8.5 | 9 |
 | Performance | 7.5 | 9 | 9 |
 | Docs & repo hygiene | 5 | 9 | 9 |
-| **Average** | **7.2** | **8.9** | **9.1** |
+| **Average** | **7.2** | **9.0** | **9.1** |
 
 Docs reached 9 in phase 1: tracked `docs/` fell from 19.5 MB to 2.4 MB with no raw logs (all
 archived with checksums), the 1,368-line log became this page, `PRODUCT.md`, the licence server
@@ -407,6 +407,24 @@ the identity checks and five more tests fixed them. Fifty mutants, all caught on
 Copying (not hashing) a file on HFS+ is a full read the budgets don't count. Performance is 9: every publish path has a read budget, the spec's measure for it. Reliability is 8.5: removal
 can't be reached from Settings until the engine is re-pinned.
 
+Phase 7b made history reclaimable without changing the contract the pinned engine embeds.
+`storage.usage` accepts any cache id, so it now reports an album's delivery and project history,
+by reading only. Settings lists them under "Album history", apart from the caches, with no Clear
+button and outside the cache total; it asks the contract which ids `storage.clear` can name.
+`lib/history_storage.js` removes all but the newest three committed histories of each under the
+album's project lease, project saves first, and a lost lease stops it at the next check.
+`npm run history:prune -- "<album>" [--keep N] [--dry-run]` runs it for the album's owner and prints
+what stayed and why; while it runs, other operations call the album busy in a "history removal".
+The review found that a copy of a project sharing the original's output folder could remove the
+original's deliveries, because removal never compared a journal's album; removal now requires the
+project file and keeps another album's delivery with that reason (913e40e). It also found that
+sizing went through the publishing setup, so opening Settings wrote to the output folder, and a
+linked or read-only output folder hid every cache size; sizing now only reads (14700f6). Both
+fixes came with tests that failed first. Of 43 mutants, 42 were caught; the one left removes the
+command's search for the bundled engine, which the test runner already does for every process.
+Reliability is 9: history can be reclaimed with validated removal, and cache growth was audited.
+The Settings button still waits for the engine re-pin.
+
 ## Phases
 
 | Phase | Status |
@@ -425,9 +443,16 @@ can't be reached from Settings until the engine is re-pinned.
 | 4d. Strict backend typecheck | Done 2026-11-14 |
 | 5. Testing and UI | Done 2026-11-14 |
 | 6. Security | Done locally 2026-12-21; the rule matrix awaits its first CI run |
-| 7. Performance and storage | Done locally 2026-12-21; the Settings control waits for an engine re-pin |
+| 7. Performance and storage | Done locally 2026-12-21 |
+| 7b. Reclaim history without an engine re-pin | Done locally 2026-12-21; the Settings button waits for an engine re-pin |
 
 ## Open items
+
+- Phase 7b: removing history from Settings needs a `storage.clear` id or a new method, so an engine
+  re-pin. `scripts/prune-history.js` finds the engine through a test helper
+  (`native/backend/test/helpers/bundled_engine.js`); it belongs somewhere both can share. Delivery
+  removal doesn't take the output-folder lease that exports take; the project lease and the delivery
+  lock exclude the same album's work, and the album check keeps other albums' deliveries.
 
 - Phase 6: the rule matrix has run only as far as its static check; its first CI run needs a push. The three
   rule fixes (`SECURITY.md`, known gaps) need a deploy once that run passes.
