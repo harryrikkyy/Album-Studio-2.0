@@ -14,12 +14,12 @@ Re-scored after every phase from measurements; an area that misses its target sa
 | Testing | 8 | 9 | 9.5 |
 | UI code | 7.5 | 9 | 9 |
 | Tooling & CI | 7.5 | 9 | 9.5 |
-| Data integrity & reliability | 8 | 8 | 9 |
+| Data integrity & reliability | 8 | 8.5 | 9 |
 | Readability | 5.5 | 9 | 9 |
 | Security & licensing | 7.5 | 8.5 | 9 |
-| Performance | 7.5 | 7.5 | 9 |
+| Performance | 7.5 | 8.5 | 9 |
 | Docs & repo hygiene | 5 | 9 | 9 |
-| **Average** | **7.2** | **8.7** | **9.1** |
+| **Average** | **7.2** | **8.8** | **9.1** |
 
 Docs reached 9 in phase 1: tracked `docs/` fell from 19.5 MB to 2.4 MB with no raw logs (all
 archived with checksums), the 1,368-line log became this page, `PRODUCT.md`, the licence server
@@ -380,6 +380,25 @@ runs it on a free loopback port with a throwaway key. `SECURITY.md` holds the th
 each trust boundary with its control and the test that checks it, and the known gaps. Twenty mutants of the policy,
 the signer and the rules file each failed a new test; mutants of the rules' logic wait for the emulator in CI.
 
+Phase 7 covered performance and storage. Delivery and project saves read each byte many more times than they
+wrote it: the journal check before installing, before retiring and after retiring hashed every retained snapshot
+again although nothing had touched it. Each publication now remembers a snapshot's digest with the identity it was
+read at (device, inode, size, modification and change time) and reads it again only when that changes; recovery in
+a later run still reads everything. Reads per payload byte fell from 8 to 5 for a first delivery, 16 to 9 for one
+that replaces earlier files, 17 to 11 for a project save and 23 to 15 when a `.bak` already exists. Budget tests
+pin those numbers, so every publish path (renders, files, delivery, projects) now has one, and a snapshot rewritten
+in place while its stage retires is read again and reported. `lib/history_retention.js` sizes a delivery or
+project history and removes all but the newest three committed histories: each is validated, renamed to
+`.removing-<name>`, validated again, then emptied file by file, and a removal that was interrupted is finished by
+the next one. Rolled-back, edited and unknown histories stay, with the reason. Delivery removes under its lock and
+projects under the album lease; a lease lost part way stops the removal. Settings can't offer it yet: a new method
+changes the contract that the pinned engine embeds, and CI rejects the drift until the engine is re-pinned. The
+cache audit found that every app cache (lab thumbnails, RAW previews, Best-picks scores, template backdrops) is
+keyed by content, so an edited sheet or photo leaves its old entries behind, and Clear refuses any cache that isn't
+empty; macOS may purge them, since they live in `~/Library/Caches`. They are left as they are (1 MB here).
+Twenty-nine mutants, all caught once four tests were added. Performance and Reliability are 8.5: the caches, the
+file-publication histories and the Settings control keep them from 9.
+
 ## Phases
 
 | Phase | Status |
@@ -398,7 +417,7 @@ the signer and the rules file each failed a new test; mutants of the rules' logi
 | 4d. Strict backend typecheck | Done 2026-11-14 |
 | 5. Testing and UI | Done 2026-11-14 |
 | 6. Security | Done locally 2026-12-21; the rule matrix awaits its first CI run |
-| 7 | Not started |
+| 7. Performance and storage | Done locally 2026-12-21; the Settings control waits for an engine re-pin |
 
 ## Open items
 
@@ -513,7 +532,9 @@ the signer and the rules file each failed a new test; mutants of the rules' logi
 - Phase 6: the broker accepts `project.json` as a target without the project lease;
   `replacesSource` is misnamed; hard-link aliases are untested.
 - Phase 7: lock histories, `inputs/` and orphan stages grow without bound; opening an album runs
-  four settled checks per spread.
+  four settled checks per spread. Delivery and project history removal (`lib/history_retention.js`) has no method
+  or Settings control: both change the contract the pinned engine embeds. App caches are keyed by content and
+  never pruned, and Clear refuses any non-empty cache; reclaiming them needs every writer to coordinate with it.
 - Production requirements still open: [docs/quality/RECOVERY_AND_VERIFICATION.md](docs/quality/RECOVERY_AND_VERIFICATION.md).
 
 ## History
