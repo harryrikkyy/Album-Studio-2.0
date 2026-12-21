@@ -6,6 +6,7 @@ const fs = require('fs')
 const path = require('path')
 const crypto = require('crypto')
 const exclusive = require('./exclusive_rename')
+const { historyUsage, pruneHistories } = require('./history_retention')
 /** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
 /** @typedef {RecoverableError & { revision?: string | null }} SaveError */
 /** @typedef {import('./verified_file').FileNode} FileNode */
@@ -87,10 +88,29 @@ async function record(file, maximum = MAX_PROJECT_BYTES) {
       size: length,
       node: nodeOf(after),
       mode: Number(after.mode) & 0o777,
+      info: after,
     }
   } finally {
     await handle.close()
   }
+}
+/**
+ * Retained snapshots this save has already read, by name, with the identity each was read at.
+ * @typedef {Map<string, ProjectRecord>} KnownSnapshots
+ */
+/**
+ * A retained snapshot, read again only when its identity has changed since this save last read it:
+ * any write changes its size, modification or change time. Each journal check then costs one stat
+ * per snapshot, not a pass over its bytes; recovery in a later run starts with nothing known.
+ * @param {KnownSnapshots | undefined} known
+ * @param {string} file
+ */
+async function snapshotRecord(known, file) {
+  const seen = known && known.get(path.basename(file))
+  if (seen && sameRead(seen.info, await stat(file))) return seen
+  const read = await record(file)
+  if (read && known) known.set(path.basename(file), read)
+  return read
 }
 /**
  * @param {PublicState | null | undefined} actual
@@ -165,12 +185,16 @@ async function writeNew(file, bytes, mode = 0o600) {
  * @param {string} source
  * @param {string} target
  * @param {Description | null} expected
+ * @param {KnownSnapshots} [known]
  */
-async function copyNew(source, target, expected) {
+async function copyNew(source, target, expected, known) {
   if (!matches(await record(source), expected)) throw changed()
   await fs.promises.copyFile(source, target, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE)
-  const copied = await record(target)
-  if (!copied || !matches(copied, expected) || !matches(await record(source), expected)) throw changed()
+  const copied = await record(target),
+    after = await record(source)
+  if (!copied || !matches(copied, expected) || !matches(after, expected)) throw changed()
+  // The source just read is a retained snapshot; later journal checks reuse this read.
+  if (after && known) known.set(path.basename(source), after)
   const handle = await fs.promises.open(target, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0))
   try {
     if (!sameNode(nodeOf(await handle.stat({ bigint: true })), copied.node)) throw changed()
@@ -273,14 +297,15 @@ async function checkProjectStage(stage) {
  * The retained old, next and backup snapshots still match the journal.
  * @param {string} stage
  * @param {ProjectJournal} journal
+ * @param {KnownSnapshots} [known]
  */
-async function checkProjectSnapshots(stage, journal) {
+async function checkProjectSnapshots(stage, journal, known) {
   for (const [name, expected] of /** @type {[string, Description][]} */ ([
     ['old-project.json', journal.old],
     ['next-project.json', journal.next],
     ...(journal.backup ? [['old-backup', journal.backup]] : []),
   ])) {
-    if (!matches(await record(path.join(stage, name)), expected))
+    if (!matches(await snapshotRecord(known, path.join(stage, name)), expected))
       throw new Error(`The retained project snapshot ${path.join(stage, name)} changed; it was preserved.`)
   }
 }
@@ -305,9 +330,20 @@ async function projectCommitted(stage, digest) {
 /**
  * @param {ProjectContext} context
  * @param {string} stage
+ * @param {KnownSnapshots} [known]
  */
-async function journalOf(context, stage) {
+async function journalOf(context, stage, known) {
   await realDirectory(stage)
+  return journalAt(context, stage, path.basename(stage), known)
+}
+/**
+ * The journal of the stage or history at `stage`, which was published as `name`.
+ * @param {ProjectContext} context
+ * @param {string} stage
+ * @param {string} name
+ * @param {KnownSnapshots} [known]
+ */
+async function journalAt(context, stage, name, known) {
   const raw = await record(path.join(stage, 'journal.json'), MAX_JOURNAL_BYTES)
   if (!raw) throw new Error('The project recovery journal is missing.')
   let journal
@@ -316,18 +352,19 @@ async function journalOf(context, stage) {
   } catch (_) {
     throw new Error('The project recovery journal is invalid JSON.')
   }
-  if (!validProjectJournal(journal, context, stage))
+  if (!validProjectJournal(journal, context, path.join(path.dirname(stage), name)))
     throw new Error('Invalid project recovery identity or snapshot bounds; no public files were changed.')
   await checkProjectStage(stage)
-  await checkProjectSnapshots(stage, journal)
+  await checkProjectSnapshots(stage, journal, known)
   return { journal, digest: raw.digest, committed: await projectCommitted(stage, raw.digest) }
 }
 /**
  * @param {ProjectContext} context
  * @param {string} stage
+ * @param {KnownSnapshots} [known]
  */
-async function retire(context, stage) {
-  await journalOf(context, stage)
+async function retire(context, stage, known) {
+  await journalOf(context, stage, known)
   const history = path.join(context.metadata, 'history')
   await realDirectory(history, true)
   const target = path.join(history, path.basename(stage))
@@ -340,7 +377,7 @@ async function retire(context, stage) {
     throw error
   }
   try {
-    await journalOf(context, target)
+    await journalOf(context, target, known)
   } catch (error) {
     throw recoveryError(target, /** @type {RecoverableError} */ (error))
   }
@@ -466,6 +503,8 @@ async function saveProject(file, data, expectedRevision, options = {}) {
   let published = false,
     committed = false,
     committedRevision = null
+  /** @type {KnownSnapshots} */
+  const known = new Map()
   try {
     const { next, installedProject, installedBackup } = await prepareProjectSave(
       context,
@@ -474,10 +513,11 @@ async function saveProject(file, data, expectedRevision, options = {}) {
       previous,
       backup,
       text,
+      known,
     )
     await move(prepared, stage)
     published = true
-    const state = await journalOf(context, stage)
+    const state = await journalOf(context, stage, known)
     await assertOwned()
     await installProjectSave(context, stage, previous, backup, next, installedProject, installedBackup, assertOwned)
     await assertOwned()
@@ -485,7 +525,7 @@ async function saveProject(file, data, expectedRevision, options = {}) {
     await move(path.join(stage, 'commit.part.json'), path.join(stage, 'commit.json'))
     committed = true
     committedRevision = next.digest
-    const historyPath = await retire(context, stage)
+    const historyPath = await retire(context, stage, known)
     return { revision: next.digest, committed: true, historyPath }
   } catch (error) {
     throw await failedProjectSave(
@@ -509,8 +549,9 @@ async function saveProject(file, data, expectedRevision, options = {}) {
  * @param {ProjectRecord} previous
  * @param {ProjectRecord | null} backup
  * @param {string} text
+ * @param {KnownSnapshots} known
  */
-async function prepareProjectSave(context, prepared, name, previous, backup, text) {
+async function prepareProjectSave(context, prepared, name, previous, backup, text, known) {
   await writeNew(path.join(prepared, 'old-project.json'), previous.bytes, previous.mode)
   await writeNew(path.join(prepared, 'next-project.json'), text, previous.mode)
   if (backup) await writeNew(path.join(prepared, 'old-backup'), backup.bytes, backup.mode)
@@ -520,11 +561,13 @@ async function prepareProjectSave(context, prepared, name, previous, backup, tex
     path.join(prepared, 'next-project.json'),
     path.join(prepared, 'install-project.json'),
     next,
+    known,
   )
   const installedBackup = await copyNew(
     path.join(prepared, 'old-project.json'),
     path.join(prepared, 'install-backup'),
     previous,
+    known,
   )
   const journal = {
     version: 1,
@@ -626,6 +669,34 @@ async function failedProjectSave(
 }
 
 /**
+ * Sizes of this project's retained save history.
+ * @param {string} file the project file
+ */
+async function projectHistoryUsage(file) {
+  const context = await contextOf(file)
+  return historyUsage(path.join(context.metadata, 'history'))
+}
+/**
+ * Removes all but the newest `keep` committed saves from this project's history. Rolled-back,
+ * unknown and modified ones stay. The caller holds the project's lease; `assertOwned` checks it.
+ * @param {string} file the project file
+ * @param {{ keep?: number, assertOwned?: () => unknown }} [options]
+ */
+async function pruneProjectHistory(file, { keep = 3, assertOwned } = {}) {
+  if (typeof assertOwned !== 'function') throw new Error('Removing project history requires an owned album lease.')
+  const context = await contextOf(file)
+  await assertOwned()
+  return pruneHistories(
+    path.join(context.metadata, 'history'),
+    async (dir, name) => {
+      const state = await journalAt(context, dir, name)
+      const marker = await stat(path.join(dir, state.committed ? 'commit.json' : 'journal.json'))
+      return { committed: state.committed, time: Number(marker?.mtimeNs ?? 0n) }
+    },
+    { keep, check: assertOwned },
+  )
+}
+/**
  * Permit a missing project name only when a complete, bounded pending journal retains it.
  * @param {string | { file?: unknown } | null | undefined} input
  */
@@ -669,4 +740,13 @@ async function readProjectSnapshot(file) {
   return { data: JSON.parse(String(current.bytes)), revision: current.digest }
 }
 
-module.exports = { saveProject, recoverProject, recoveryLocation, readProjectSnapshot, revisionOf, MAX_PROJECT_BYTES }
+module.exports = {
+  saveProject,
+  recoverProject,
+  recoveryLocation,
+  readProjectSnapshot,
+  revisionOf,
+  projectHistoryUsage,
+  pruneProjectHistory,
+  MAX_PROJECT_BYTES,
+}

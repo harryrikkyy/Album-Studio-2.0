@@ -7,6 +7,7 @@ const fs = require('fs')
 const path = require('path')
 const { isDeepStrictEqual } = require('util')
 const exclusiveRename = require('./exclusive_rename')
+const { historyUsage, pruneHistories } = require('./history_retention')
 /** @typedef {import('../../contracts/runtime').RecoverableError} RecoverableError */
 /** @typedef {NonNullable<Awaited<ReturnType<typeof fingerprint>>>} Fingerprint */
 /** @typedef {Awaited<ReturnType<typeof contextOf>>} DeliveryContext */
@@ -92,11 +93,12 @@ function sameIdentity(a, b) {
 }
 
 /**
- * Hash through a no-follow handle and reject files changing while they are read.
+ * Hash through a no-follow handle and reject files changing while they are read. Returns the
+ * fingerprint and the identity it was verified against, or null when the file is missing.
  * @param {string} file
  * @param {{ digest: string, size: string, mode: number, atimeMs: number, mtimeMs: number }} [copyMetadata]
  */
-async function fingerprint(file, flush = false, copyMetadata) {
+async function inspect(file, flush = false, copyMetadata) {
   let handle
   try {
     const before = await fs.promises.lstat(file, { bigint: true })
@@ -133,7 +135,7 @@ async function fingerprint(file, flush = false, copyMetadata) {
       if (!sameIdentity(after, await fs.promises.lstat(file, { bigint: true })))
         throw new Error(`Delivery file ${file} changed while its metadata was restored; both copies were preserved.`)
     }
-    return {
+    const print = {
       digest,
       size: String(after.size),
       stamp: `${after.size}:${Math.round(Number(after.mtimeNs) / 1e6)}`,
@@ -141,12 +143,50 @@ async function fingerprint(file, flush = false, copyMetadata) {
       mtimeMs: Number(after.mtimeNs) / 1e6,
       atimeMs: Number(after.atimeNs) / 1e6,
     }
+    return { print, info: after }
   } catch (error) {
     if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null
     throw error
   } finally {
     if (handle) await handle.close()
   }
+}
+
+/**
+ * @param {string} file
+ * @param {boolean} [flush]
+ * @param {{ digest: string, size: string, mode: number, atimeMs: number, mtimeMs: number }} [copyMetadata]
+ */
+async function fingerprint(file, flush = false, copyMetadata) {
+  return (await inspect(file, flush, copyMetadata))?.print ?? null
+}
+
+/**
+ * Staged files one publication has already hashed, by name, with the identity each was hashed at.
+ * @typedef {Map<string, { print: Fingerprint, info: fs.BigIntStats }>} KnownFiles
+ */
+
+/**
+ * A staged file's fingerprint, read again only when its identity has changed since this publication
+ * last hashed it: any write changes its size, modification or change time. The journal checks
+ * between publication steps cost one stat each, not a pass over every staged byte. Recovery in a
+ * later run starts with nothing known and reads everything.
+ * @param {KnownFiles | undefined} known
+ * @param {string} file
+ * @param {boolean} [flush]
+ */
+async function stagedFingerprint(known, file, flush = false) {
+  const seen = known && known.get(path.basename(file))
+  if (seen) {
+    const now = await fs.promises.lstat(file, { bigint: true }).catch((/** @type {NodeJS.ErrnoException} */ error) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (now && now.isFile() && sameIdentity(seen.info, now)) return seen.print
+  }
+  const read = await inspect(file, flush)
+  if (read && known) known.set(path.basename(file), read)
+  return read ? read.print : null
 }
 
 /**
@@ -648,14 +688,15 @@ async function returnCapturedEdit(source, target, captured) {
  * @param {DeliveryContext} context
  * @param {string} stage
  * @param {DeliveryJournal} journal
+ * @param {KnownFiles} [known]
  */
-async function inspectEntries(context, stage, journal) {
+async function inspectEntries(context, stage, journal, known) {
   const inspected = []
   for (const entry of journal.entries) {
     await checkTargetDirectory(context, entry.target, true)
     const current = await fingerprint(entry.target),
-      backup = await fingerprint(path.join(stage, entry.backup)),
-      discard = await fingerprint(path.join(stage, entry.discard))
+      backup = await stagedFingerprint(known, path.join(stage, entry.backup)),
+      discard = await stagedFingerprint(known, path.join(stage, entry.discard))
     // A complete exclusive copy can be killed before its timestamps are restored.
     // Its full content checksum proves ownership during rollback; committed files must also
     // retain the stamp which the cache records.
@@ -682,8 +723,9 @@ async function inspectEntries(context, stage, journal) {
 /**
  * @param {string} stage
  * @param {DeliveryJournal} journal
+ * @param {KnownFiles} [known]
  */
-async function validateStage(stage, journal) {
+async function validateStage(stage, journal, known) {
   if (!isDeepStrictEqual(await readJournalFile(path.join(stage, JOURNAL)), journal))
     throw new Error(`Edited delivery journal in ${stage}; it was preserved.`)
   const allowed = new Set([JOURNAL, `${JOURNAL}.new`])
@@ -698,7 +740,7 @@ async function validateStage(stage, journal) {
       [entry.backup, entry.before],
       [entry.discard, entry.after],
     ])) {
-      const actual = await fingerprint(path.join(stage, name))
+      const actual = await stagedFingerprint(known, path.join(stage, name))
       if (actual && !(name === entry.discard ? matchesContent(actual, expected) : matches(actual, expected)))
         throw new Error(
           `Unknown or edited recovery file ${path.join(stage, name)}; the delivery journal was preserved.`,
@@ -713,16 +755,17 @@ async function validateStage(stage, journal) {
  * @param {DeliveryContext} context
  * @param {string} stage
  * @param {DeliveryJournal} journal
+ * @param {KnownFiles} [known]
  */
-async function cleanup(context, stage, journal) {
+async function cleanup(context, stage, journal, known) {
   // Retire the entire stage intact. A customer can still have a backup open for editing;
   // checksum-then-unlink cannot safely destroy that mutable recovery data. History grows
   // until an explicit, bounded cleanup workflow is implemented; never prune it here.
-  await validateStage(stage, journal)
+  await validateStage(stage, journal, known)
   const historyRoot = path.join(context.metadata, HISTORY)
   await realDirectory(historyRoot, true)
   await syncDirectory(context.metadata)
-  await validateStage(stage, journal)
+  await validateStage(stage, journal, known)
   const history = path.join(historyRoot, path.basename(stage))
   let retired = false
   try {
@@ -730,7 +773,7 @@ async function cleanup(context, stage, journal) {
     retired = true
     await syncDirectory(context.metadata)
     await syncDirectory(historyRoot)
-    await validateStage(history, journal)
+    await validateStage(history, journal, known)
   } catch (/** @type {any} */ error) {
     // A timed-out helper may already have completed its syscall. Locate the retained
     // directory rather than reporting a journal at its now-vacant original path.
@@ -906,8 +949,9 @@ function cancelled(isCancelled) {
  * @param {string} stage
  * @param {DeliveryFile[]} files
  * @param {ReturnType<typeof ownedFiles>} owned
+ * @param {KnownFiles} known
  */
-async function collectDeliveryEntries(context, stage, files, owned) {
+async function collectDeliveryEntries(context, stage, files, owned, known) {
   const entries = [],
     sources = new Set(),
     targets = new Set()
@@ -925,7 +969,7 @@ async function collectDeliveryEntries(context, stage, files, owned) {
     targets.add(target.toLowerCase())
     sources.add(source.toLowerCase())
     await checkTargetDirectory(context, target, true)
-    const after = await fingerprint(source, true),
+    const after = await stagedFingerprint(known, source, true),
       before = await fingerprint(target, true),
       expected = owned.get(item.target) || owned.get(target)
     if (!after) throw new Error(`Prepared delivery file ${source} is missing.`)
@@ -1050,8 +1094,9 @@ async function recheckTargets(entries) {
  * @param {DeliveryJournal} journal
  * @param {(() => unknown) | undefined} isCancelled
  * @param {(() => unknown) | undefined} validateSnapshot
+ * @param {KnownFiles} known
  */
-async function installDelivery(context, stage, entries, journal, isCancelled, validateSnapshot) {
+async function installDelivery(context, stage, entries, journal, isCancelled, validateSnapshot, known) {
   for (const entry of entries) {
     cancelled(isCancelled)
     await checkTargetDirectory(context, entry.target)
@@ -1062,7 +1107,7 @@ async function installDelivery(context, stage, entries, journal, isCancelled, va
       await exclusiveRename.renameExclusive(entry.target, path.join(stage, entry.backup))
       await syncDirectory(path.dirname(entry.target))
       await syncDirectory(stage)
-      const captured = await fingerprint(path.join(stage, entry.backup), true)
+      const captured = await stagedFingerprint(known, path.join(stage, entry.backup), true)
       if (!matches(captured, entry.before)) {
         await returnCapturedEdit(path.join(stage, entry.backup), entry.target, captured)
         throw new Error(
@@ -1075,7 +1120,7 @@ async function installDelivery(context, stage, entries, journal, isCancelled, va
     await installExclusive(path.join(stage, entry.source), entry.target, entry.after)
   }
   cancelled(isCancelled)
-  await inspectEntries(context, stage, { ...journal, phase: 'committed' })
+  await inspectEntries(context, stage, { ...journal, phase: 'committed' }, known)
   cancelled(isCancelled)
   journal.phase = 'committed'
   await saveJournal(stage, journal, false, isCancelled, validateSnapshot)
@@ -1115,7 +1160,9 @@ async function publishDelivery(files, cache, suppliedStage, options = {}) {
   return locked(context, async () => {
     await recoverUnlocked(context, albumFile)
     cancelled(isCancelled)
-    const entries = await collectDeliveryEntries(context, stage, files, ownedFiles(cache)),
+    /** @type {KnownFiles} */
+    const known = new Map()
+    const entries = await collectDeliveryEntries(context, stage, files, ownedFiles(cache), known),
       beforeCache = await checkCurrentCache(context, cache, entries)
     const records = entries.map((entry, index) => ({
       target: files[index].target,
@@ -1131,7 +1178,7 @@ async function publishDelivery(files, cache, suppliedStage, options = {}) {
       target: context.paths.cache,
       before: beforeCache,
       // validateJournal rejects a missing fingerprint before anything reads it.
-      after: /** @type {Fingerprint} */ (await fingerprint(cacheSource, true)),
+      after: /** @type {Fingerprint} */ (await stagedFingerprint(known, cacheSource, true)),
       backup: `backup-${i}`,
       discard: `discard-${i}`,
     })
@@ -1153,7 +1200,7 @@ async function publishDelivery(files, cache, suppliedStage, options = {}) {
       throw recoveryError(stage, /** @type {RecoverableError} */ (error))
     }
     try {
-      await installDelivery(context, stage, entries, journal, isCancelled, validateSnapshot)
+      await installDelivery(context, stage, entries, journal, isCancelled, validateSnapshot, known)
     } catch (error) {
       try {
         if ((await recoverStage(context, stage, albumFile)).state === 'committed')
@@ -1172,7 +1219,7 @@ async function publishDelivery(files, cache, suppliedStage, options = {}) {
     }
     // A committed marker is final. Cleanup failure must not be reported as rolled-back work.
     try {
-      await cleanup(context, stage, journal)
+      await cleanup(context, stage, journal, known)
     } catch (error) {
       const failure = recoveryError(stage, /** @type {RecoverableError} */ (error))
       failure.deliveryCommitted = true
@@ -1182,4 +1229,37 @@ async function publishDelivery(files, cache, suppliedStage, options = {}) {
   })
 }
 
-module.exports = { publishDelivery, recoverDeliveries, verifyOwnedArtifact }
+/**
+ * Sizes of this delivery's retained history.
+ * @param {Record<string, string>} paths
+ */
+async function deliveryHistoryUsage(paths) {
+  const context = await contextOf(paths)
+  return historyUsage(path.join(context.metadata, HISTORY))
+}
+
+/**
+ * Removes all but the newest `keep` committed deliveries from the history, under the lock every
+ * delivery takes. Restored, unknown and modified histories stay.
+ * @param {Record<string, string>} paths
+ * @param {{ keep?: number }} [options]
+ */
+async function pruneDeliveryHistory(paths, { keep = 3 } = {}) {
+  const context = await contextOf(paths)
+  return locked(context, () =>
+    pruneHistories(
+      path.join(context.metadata, HISTORY),
+      async (dir) => {
+        const journal = await readJournalFile(path.join(dir, JOURNAL))
+        if (!journal || !Array.isArray(journal.entries)) throw new Error('Its journal is not a delivery journal.')
+        if (journal.phase !== 'committed') return { committed: false, time: 0 }
+        await validateStage(dir, journal)
+        const marker = await fs.promises.lstat(path.join(dir, JOURNAL), { bigint: true })
+        return { committed: true, time: Number(marker.mtimeNs) }
+      },
+      { keep },
+    ),
+  )
+}
+
+module.exports = { publishDelivery, recoverDeliveries, verifyOwnedArtifact, deliveryHistoryUsage, pruneDeliveryHistory }

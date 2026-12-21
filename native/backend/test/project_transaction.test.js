@@ -396,3 +396,84 @@ test('a save whose commit marker move fails its sync is reported as saved', asyn
   assert.deepEqual(fs.readFileSync(`${f.file}.bak`), f.old)
   assert.deepEqual(stageNames(f), [])
 })
+
+/** Bytes read from the project's files in `folder` while `run` executes; not the small journal and marker. */
+async function projectBytesRead(t, folder, run) {
+  const open = fs.promises.open,
+    owners = new WeakMap(),
+    probe = await open(__filename),
+    proto = Object.getPrototypeOf(probe)
+  await probe.close()
+  const read = proto.read
+  let bytes = 0
+  t.mock.method(fs.promises, 'open', async (file, ...args) => {
+    const handle = await open(file, ...args)
+    owners.set(handle, String(file))
+    return handle
+  })
+  t.mock.method(proto, 'read', async function (...args) {
+    const result = await read.apply(this, args)
+    const file = String(owners.get(this) || '')
+    if (file.startsWith(folder) && !/\/(journal|commit)\.json$/.test(file)) bytes += result.bytesRead
+    return result
+  })
+  try {
+    await run()
+  } finally {
+    t.mock.restoreAll()
+  }
+  return bytes
+}
+
+test('a project save reads each retained snapshot once, so the journal checks cost no extra reads', async (t) => {
+  const { saveProject } = require(modulePath),
+    f = fixture(t),
+    size = 2 * 1024 * 1024
+  const project = (marker) => ({ albumPages: {}, marker, pad: crypto.randomBytes(size * 0.75).toString('base64') })
+  fs.writeFileSync(f.file, JSON.stringify(project('old')))
+  // Reads per byte saved. The current project when the save starts and its revision gate; the next
+  // snapshot when written and as the source of its install copy, before and after copying; the old
+  // snapshot likewise as its backup copy's source; both copies; the captured project; the installed
+  // project and backup. A save that replaces a .bak also reads the old one when the save starts,
+  // before capture and once captured, and keeps it as a snapshot. The journal checks before
+  // installing, before retiring and after retiring compare identities, not bytes.
+  for (const [round, budget] of [
+    [1, 11],
+    [2, 15],
+  ]) {
+    const before = fs.readFileSync(f.file),
+      data = project(`next ${round}`),
+      payload = Buffer.byteLength(JSON.stringify(data, null, 2))
+    const reads =
+      (await projectBytesRead(t, f.folder, () => saveProject(f.file, data, revision(before), context))) / payload
+    assert.ok(reads <= budget, `save ${round} read each byte ${reads.toFixed(2)} times; the budget is ${budget}`)
+    assert.equal(JSON.parse(fs.readFileSync(f.file)).marker, `next ${round}`)
+  }
+})
+
+test('a retained snapshot rewritten in place while the save retires is read again and reported', async (t) => {
+  const { saveProject } = require(modulePath),
+    exclusive = require('../lib/exclusive_rename'),
+    rename = exclusive.renameExclusive,
+    f = fixture(t)
+  let edited
+  t.mock.method(exclusive, 'renameExclusive', async (from, to) => {
+    if (!edited && path.basename(path.dirname(to)) === 'history') {
+      edited = path.join(from, 'next-project.json') // Same size, different bytes, before retiring.
+      const bytes = fs.readFileSync(edited)
+      bytes[bytes.length - 2] ^= 0x01
+      fs.chmodSync(edited, 0o600)
+      fs.writeFileSync(edited, bytes)
+    }
+    return rename(from, to)
+  })
+  const error = await saveProject(f.file, f.data, revision(f.old), context).then(
+    () => null,
+    (e) => e,
+  )
+  assert.ok(edited)
+  assert.ok(error)
+  assert.equal(error.projectCommitted, true)
+  assert.match(error.message, /retained project snapshot .*next-project\.json changed/)
+  assert.equal(JSON.parse(fs.readFileSync(f.file)).marker, 'new project')
+})

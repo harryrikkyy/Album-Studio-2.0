@@ -1214,3 +1214,94 @@ test('unsupported directory synchronization is a best-effort fallback while file
   assertNext(f)
   assertClean(f)
 })
+
+/**
+ * Bytes read from delivered files and their staged copies while `run` executes; not the JSON cache,
+ * the journal, or the cache's own captured copy (the entry after the files, `backup-<count>`).
+ */
+async function deliveryBytesRead(t, run, count) {
+  const json = new RegExp(`\\.json$|/backup-${count}$`)
+  const open = fs.promises.open,
+    owners = new WeakMap(),
+    probe = await open(__filename),
+    proto = Object.getPrototypeOf(probe)
+  await probe.close()
+  const read = proto.read
+  let bytes = 0
+  t.mock.method(fs.promises, 'open', async (file, ...args) => {
+    const handle = await open(file, ...args)
+    owners.set(handle, String(file))
+    return handle
+  })
+  t.mock.method(proto, 'read', async function (...args) {
+    const result = await read.apply(this, args)
+    if (!json.test(owners.get(this) || '')) bytes += result.bytesRead
+    return result
+  })
+  try {
+    await run()
+  } finally {
+    t.mock.restoreAll()
+  }
+  return bytes
+}
+
+/** The fixture with every delivered and staged file a megabyte of random bytes. */
+async function largeFixture(t, existing) {
+  const f = await fixture(t, { existing })
+  for (const file of f.files) fs.writeFileSync(file.source, crypto.randomBytes(1024 * 1024))
+  if (existing) {
+    for (const target of f.targets) fs.writeFileSync(target, crypto.randomBytes(1024 * 1024))
+    for (const target of f.targets) {
+      f.cache.ownedFiles[target] = await fileStamp(target)
+      f.cache.ownedDigests[target] = digest(target)
+    }
+    f.cache.spreads.first.high.stamp = f.cache.ownedFiles[f.targets[0]]
+    f.cache.spreads.first.low.stamp = f.cache.ownedFiles[f.targets[1]]
+    f.cache.pdf.stamp = f.cache.ownedFiles[f.targets[2]]
+    fs.writeFileSync(f.paths.cache, JSON.stringify(f.cache, null, 1))
+  }
+  return f
+}
+
+test('a delivery hashes each staged file once, so the journal checks between steps cost no extra reads', async (t) => {
+  // Reads per payload byte. Each staged file: its check, then the detached copy's source before and
+  // after copying. Each public file: the copy just installed and the final check; a file it replaces
+  // is also checked when collected, before the journal, before capture and once captured. The journal
+  // checks while the stage is retired compare identities, not bytes.
+  for (const [existing, budget] of [
+    [false, 5],
+    [true, 9],
+  ]) {
+    const f = await largeFixture(t, existing)
+    const count = f.files.length,
+      reads = (await deliveryBytesRead(t, () => publish(f), count)) / (count * 1024 * 1024)
+    assert.ok(
+      reads <= budget,
+      `${existing ? 'a repeated' : 'a first'} delivery read each byte ${reads} times; the budget is ${budget}`,
+    )
+    for (const file of f.files)
+      assert.equal(digest(file.target), digest(path.join(historyOf(f), path.basename(file.source))))
+  }
+})
+
+test('a staged file rewritten in place while the stage retires is hashed again and reported', async (t) => {
+  const f = await fixture(t)
+  let edited
+  injectCapture(t, async (from) => {
+    if (edited || from !== f.stage) return
+    edited = f.files[0].source // Same size, different bytes, before the stage moves to history.
+    const bytes = fs.readFileSync(edited)
+    bytes[0] ^= 0xff
+    fs.writeFileSync(edited, bytes)
+  })
+  const error = await publish(f).then(
+    () => null,
+    (e) => e,
+  )
+  assert.ok(edited)
+  assert.ok(error)
+  assert.equal(error.deliveryCommitted, true)
+  assert.match(error.message, /Unknown or edited recovery file/)
+  assertNext(f)
+})
