@@ -26,23 +26,19 @@ const publicPem = publicKey.export({ type: 'spki', format: 'pem' }).toString()
 let child
 let port = 0
 
-/** @returns {Promise<number>} */
-const freePort = () =>
-  new Promise((resolve, reject) => {
-    const probe = net.createServer().listen(0, '127.0.0.1', () => {
-      const address = /** @type {net.AddressInfo} */ (probe.address())
-      probe.close(() => resolve(address.port))
-    })
-    probe.on('error', reject)
-  })
-
 test.before(async () => {
-  port = await freePort()
-  const env = { ...process.env, PORT: String(port), LICENSE_SIGNING_KEY_PATH: keyPath, LICENSE_ADMIN_TOKEN: TOKEN }
+  // Port 0: the signer takes a free port and prints it, so no other process can take it first.
+  const env = { ...process.env, PORT: '0', LICENSE_SIGNING_KEY_PATH: keyPath, LICENSE_ADMIN_TOKEN: TOKEN }
   const started = spawn(process.execPath, [SIGNER], { env, stdio: ['ignore', 'pipe', 'inherit'] })
   child = started
   await new Promise((resolve, reject) => {
-    started.stdout?.on('data', (chunk) => String(chunk).includes('listening') && resolve(undefined))
+    started.stdout?.on('data', (chunk) => {
+      const found = /listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(String(chunk))
+      if (found) {
+        port = Number(found[1])
+        resolve(undefined)
+      }
+    })
     started.on('exit', (code) => reject(new Error(`the signer exited with ${code}`)))
   })
 })
@@ -108,11 +104,11 @@ test('answers the admin panel’s preflight without signing anything', async () 
   assert.match(String(headers['access-control-allow-headers']), /x-admin-token/)
 })
 
-test('listens on the loopback interface only', async () => {
+test('listens on the loopback interface only', async (t) => {
   const outward = Object.values(os.networkInterfaces())
     .flat()
     .find((address) => address && address.family === 'IPv4' && !address.internal)
-  if (!outward) return
+  if (!outward) return t.skip('this machine has no outward IPv4 address to try')
   await assert.rejects(
     new Promise((resolve, reject) => {
       const socket = net.connect({ host: outward.address, port }, () => {

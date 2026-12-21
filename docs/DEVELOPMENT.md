@@ -91,7 +91,7 @@ Two environment settings help with testing:
 | `npm run check:architecture` | Dependency boundaries, module reachability, canonical contracts and the packaged closure |
 | `node native/scripts/engine.mjs test-node` | All three application suites against the pinned CLI/helper (`npm run test:strict`), with coverage limits on the shared and backend suites; rejects skips |
 | `npm --prefix native/ui run build` | Production interface assets |
-| `npm run test:rules` | The Firestore rule matrix against the emulator (`npm ci --prefix test/rules` once; needs Java 21+, so CI runs it when this Mac lacks Java; see [SECURITY.md](../SECURITY.md#testing-the-rules)) |
+| `npm run test:rules` | The Firestore rule matrix against the emulator (`npm ci --prefix test/rules` once; needs Java 25+, so CI runs it when this Mac lacks Java; see [SECURITY.md](../SECURITY.md#testing-the-rules)) |
 | `cargo fmt --all -- --check`, `cargo test --workspace --locked --features heif` | Native workspace (in `native/photocraft`) |
 | `cargo clippy --workspace --all-targets --locked --features heif -- -D warnings`, `cargo xtask layers` | Native lint and dependency boundaries |
 | `cargo xtask test-corpus` | Checksum-verified real-file engine corpus |

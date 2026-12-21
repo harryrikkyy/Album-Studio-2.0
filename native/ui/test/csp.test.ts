@@ -68,6 +68,12 @@ const NEEDS_AN_ALLOWANCE = [
   /\beval\(|new Function\(/,
   /url\(\s*['"]?data:|['"`]data:|['"`]blob:|createObjectURL/,
   /\bfetch\(|XMLHttpRequest|WebSocket|EventSource/,
+  // Elements and style rules that load something default-src 'none' refuses (a tag, not a generic: stored<object>).
+  /(?<![\w$])<(iframe|frame|embed|object|video|audio|source|track|link|portal)[\s/>]/,
+  /@font-face|@import/,
+  // url() other than a reference to an element in the page, such as the inspector's colour filter.
+  /url\(\s*['"]?[^#'"\s)]/,
+  /['"`]https?:\/\//,
 ]
 
 test('the interface’s source needs nothing the policy forbids', () => {

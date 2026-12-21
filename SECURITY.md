@@ -41,19 +41,31 @@ sync with `firestore.rules`, `src/license.js` and `native/ui/index.html`.
 | Interface → shell → helper | The page runs only its own bundled code (the Content Security Policy below); every request and reply is checked against the contracts in `native/contracts` on both sides; album work waits for a passing licence check | `native/ui/test/csp.test.ts`, the contract tests, `npm run check:architecture` |
 | `as://` protocol → disk | `as://app` serves only the interface's own folder; `as://file` serves image files only, by extension | The shell's unit tests (`apps/album-studio/src/shell.rs`) |
 | Files on disk → engine and helper | Decoding is done by the pinned PhotoCraft engine (Rust) and `sharp`; inputs are checked before work starts (`preflight`, `template_check`); output is published atomically into folders the app owns | The engine's corpus and panic-hunt tests, the backend's publication tests |
-| Owner's tools → signer | The signer listens on `127.0.0.1` only and compares the admin token in constant time | `server/` tests |
+| Owner's tools → signer | The signer listens on `127.0.0.1` only and compares the admin token in constant time | `test/license_signer.test.js` |
 
 ### Known gaps
 
-- **A record's id isn't tied to its email.** `create` checks that the record's `email` is the
-  caller's, not that the record's id (`userKey`) is the one their email gives. A customer with a
-  verified Google account can therefore create a record under the id of an address that hasn't
-  signed in yet. That address's owner then can't create or read their own record until the owner
-  deletes the squatter's. Nobody gains a licence this way. Fix: in `create`, also require
-  `userId == request.auth.token.email.replace('\\.', '_')`. It needs a rules deploy, so it waits
-  for the owner; the rule test for it is marked `todo` until then.
-- **A customer may add fields of their own to their record**, and may change `machineName`
-  while bound. Neither affects the licence: the app reads only the fields it knows.
+- **Three rule fixes are in `firestore.rules` but not yet deployed** (found 2026-12-21, while
+  writing the rule tests). Until the owner deploys them, production keeps these weaknesses:
+  1. *A record's id isn't tied to its email.* `create` checked the record's `email`, not that its
+     id (`userKey`) is the one the email gives, so a customer could create a record under the id
+     of an address that hasn't signed in yet and lock that address's owner out of it until the
+     owner deleted it. The rule now requires `userId == request.auth.token.email.replace('[.]', '_')`.
+  2. *A new record could carry any field.* Only `activated: true` and `expiresOn` were refused, so
+     a customer could create their record already holding a `machineId`, `licName` or `sig` that
+     the owner's activation might leave in place (a planted `sig` can't verify). `create` now
+     allows only the fields of a first sign-in.
+  3. *A record without a `machineId` field couldn't be updated by its customer.* In the rules
+     language, reading a missing field is an error, which refuses the request. The app's first
+     sign-in writes no `machineId`, so a second sign-in's login update was refused (silently: the
+     app doesn't need it), and so would the machine claim be unless the owner's activation wrote
+     `machineId: ''`. The rule now reads the field with a default.
+  The rule tests check all three, but nobody has run them yet: they need the emulator, which
+  this Mac can't start. Deploy only after the CI job `rules` has passed on this file, and after
+  checking that the owner's admin panel and the older Album Toolkit app write nothing on a
+  first sign-in beyond `email`, `name`, `photoURL`, `lastLogin` and `activated`.
+- **A customer may add fields of their own to their record after creating it**, and may change
+  `machineName` while bound. Neither affects the licence: the app reads only the fields it knows.
 - **`as://file` serves any image on the Mac** to the page. The page runs only Album Studio's own
   code, so this matters only if that code is compromised.
 - **The policy keeps `as:` in `script-src`, `style-src` and `img-src`** rather than relying on
@@ -85,7 +97,7 @@ set `expiresOn`. It must either:
 
 ## What the app writes
 
-The app performs exactly three Firestore writes; the rule tests make each of them as the app does:
+The app performs exactly three Firestore writes; the rule tests make each of them as the app does, in the order a new customer meets them:
 
 | Operation              | Fields written                                       |
 |------------------------|------------------------------------------------------|
@@ -106,20 +118,22 @@ The rules live in version control at [`firestore.rules`](./firestore.rules).
 - `firebase deploy --only firestore:rules` (Firebase CLI).
 
 Before a deploy, check that the file still has the `verified()` helper and `'licName'` in the
-update rule's list of protected fields; the last rule test checks both.
+update rule's list of protected fields; the last rule test checks both, as well as the create
+rule's field list and id check.
 
 ## Testing the rules
 
 `npm run test:rules` runs `test/rules/firestore_rules.test.js` against the Firestore emulator. It
-needs Java 21 or later and `npm ci --prefix test/rules` once; the packages there are dev-only and
+needs Java 25 or later (firebase-tools 16 refuses older) and `npm ci --prefix test/rules` once; the packages there are dev-only and
 separate from the app's. The emulator runs the offline demo project `demo-album-studio`, so the
 tests can't reach Creative Hubb's Firebase project. Without Java the emulator doesn't start; CI
-installs it and fails if any rule test is skipped.
+installs Temurin 25 and fails if any rule test is skipped.
 
 The tests are a matrix: `get`, `list`, `create`, `update` and `delete`, each tried by the owner,
 the record's own customer with a verified email, the same address unverified, another customer
 and an anonymous caller. Further tests cover the payment fields one by one, machine claiming,
-the app's own writes and the owner with an unverified email.
+the fields a new record may hold, its id, the app's own writes in order, and the owner with an
+unverified email.
 
 The rules close three attacks that the naive ruleset left open:
 
@@ -176,8 +190,10 @@ connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'
   navigate (both forms handle their own submit).
 
 `native/ui/test/csp.test.ts` pins the policy, checks that no directive allows inline code,
-`eval`, `data:`, `blob:` or another site, and scans the interface's source for anything that would
-need one. The development servers (`native/ui/dev`) relax `script-src` and `connect-src` for
+`eval`, `data:`, `blob:` or another site, and scans the interface's source for the common things
+that would need one: markup strings, style attributes set by name, `eval`, `data:` and `blob:` URLs,
+network calls, absolute URLs, `url()` other than a reference within the page, web fonts and
+elements that load media or frames. It reads the source, not the built bundle. The development servers (`native/ui/dev`) relax `script-src` and `connect-src` for
 their own shims and never ship.
 
 The policy was tightened on 2026-12-21: it had allowed inline styles and `data:` and `blob:`

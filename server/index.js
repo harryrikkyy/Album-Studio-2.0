@@ -93,4 +93,8 @@ const server = http.createServer(async (req, res) => {
 })
 
 // Loopback only — reachable from this Mac (the local admin panel), never the network.
-server.listen(PORT, '127.0.0.1', () => console.log(`license signer listening on http://127.0.0.1:${PORT} (local only)`))
+server.listen(PORT, '127.0.0.1', () => {
+  // PORT=0 picks a free port; print the one in use, which the tests read.
+  const { port } = /** @type {import('net').AddressInfo} */ (server.address())
+  console.log(`license signer listening on http://127.0.0.1:${port} (local only)`)
+})

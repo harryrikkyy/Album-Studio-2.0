@@ -2,7 +2,7 @@
 
 // Firestore security rules (`firestore.rules`), checked against the local emulator: who may get,
 // list, create, update and delete a customer's record. Run with `npm run test:rules` from the
-// repository root; it starts the emulator (Java 21 or later) under the offline demo project
+// repository root; it starts the emulator (Java 25 or later) under the offline demo project
 // `demo-album-studio`, so nothing here can reach Creative Hubb's Firebase project. Without a
 // running emulator every test here skips.
 
@@ -14,7 +14,7 @@ const path = require('node:path')
 const RULES = fs.readFileSync(path.join(__dirname, '../../firestore.rules'), 'utf8')
 const PROJECT = 'demo-album-studio'
 const EMULATOR = process.env.FIRESTORE_EMULATOR_HOST
-const skip = EMULATOR ? false : 'no Firestore emulator: run `npm run test:rules`, which starts one (needs Java 21+)'
+const skip = EMULATOR ? false : 'no Firestore emulator: run `npm run test:rules`, which starts one (needs Java 25+)'
 
 // The owner's address is in the rules themselves; the customers are made up.
 const OWNER = 'creativehubb2@gmail.com'
@@ -245,11 +245,32 @@ test('a customer claims a machine only while the record has none', { skip }, asy
   await rut.assertSucceeds(fsdk.updateDoc(ref, { lastLogin: at('2026-12-22T10:00:00Z') }))
 })
 
-test('a record with no machineId field at all can be claimed', { skip }, async () => {
+test('a record with no machineId field at all can be claimed, and then only by that machine', { skip }, async () => {
   const { machineId: _none, machineName: _name, ...unbound } = ANA_RECORD
   await reset({ [key(ANA)]: unbound })
   const ref = fsdk.doc(db('user', ANA), 'users', key(ANA))
+  await rut.assertSucceeds(fsdk.updateDoc(ref, { lastLogin: at('2026-12-22T10:00:00Z') }))
   await rut.assertSucceeds(fsdk.updateDoc(ref, { machineId: 'mac-1', machineName: 'Studio' }))
+  await rut.assertFails(fsdk.updateDoc(ref, { machineId: 'mac-2' }))
+})
+
+test('a record whose machineId is null can be claimed', { skip }, async () => {
+  await reset({ [key(ANA)]: { ...ANA_RECORD, machineId: null } })
+  const ref = fsdk.doc(db('user', ANA), 'users', key(ANA))
+  await rut.assertSucceeds(fsdk.updateDoc(ref, { machineId: 'mac-1', machineName: 'Studio' }))
+})
+
+test('the app’s own sequence: first sign-in, a second sign-in, activation, then the machine', { skip }, async () => {
+  await reset({})
+  const ref = fsdk.doc(db('user', BEN), 'users', key(BEN))
+  await rut.assertSucceeds(fsdk.setDoc(ref, firstSignIn(BEN)))
+  // The second sign-in rewrites the login details of a record that has no machineId field yet.
+  const login = { email: BEN, name: 'Ben Kay', photoURL: '', lastLogin: at('2026-12-22T10:00:00Z') }
+  await rut.assertSucceeds(fsdk.setDoc(ref, login, { merge: true }))
+  const owner = fsdk.doc(db('owner', BEN), 'users', key(BEN))
+  await rut.assertSucceeds(fsdk.updateDoc(owner, { activated: true, expiresOn: at('2027-12-22T00:00:00Z') }))
+  await rut.assertSucceeds(fsdk.updateDoc(ref, { machineId: 'mac-1', machineName: 'Studio' }))
+  await rut.assertSucceeds(fsdk.setDoc(ref, { ...login, lastLogin: at('2026-12-23T10:00:00Z') }, { merge: true }))
 })
 
 test('another customer can’t claim, read or rewrite someone else’s record', { skip }, async () => {
@@ -260,20 +281,38 @@ test('another customer can’t claim, read or rewrite someone else’s record', 
   await rut.assertFails(fsdk.getDoc(ref))
 })
 
-// Known gap, recorded in SECURITY.md: create checks the record's email, not its id, so a verified
-// customer can take the id of an address that hasn't signed in yet. Marked todo until the rule
-// ties the id to the signed-in address and that rule is deployed.
-test(
-  'a customer can’t create a record under another address’s id',
-  { skip, todo: 'create does not tie the id to the email yet' },
-  async () => {
+test('a customer can’t create a record under another address’s id', { skip }, async () => {
+  await reset()
+  // Cara's own email in the record, but Ben's id: Ben could then neither create nor read his record.
+  await rut.assertFails(fsdk.setDoc(fsdk.doc(db('other', BEN), 'users', key(BEN)), firstSignIn(CARA)))
+  // Every '.' becomes '_' in the id, not only the first.
+  await rut.assertFails(fsdk.setDoc(fsdk.doc(db('user', BEN), 'users', 'ben_kay@example.com'), firstSignIn(BEN)))
+})
+
+// A record created with anything beyond a first sign-in's fields could carry a machine or a licence
+// name that the owner's activation then leaves in place.
+const PLANTED = {
+  sig: 'Zm9yZ2Vk',
+  licName: 'Someone Else',
+  licExpiresOn: '2030-01-01',
+  licActivatedOn: '2020-01-01',
+  machineId: 'mac-planted',
+  machineName: 'Planted',
+  isAdmin: true,
+}
+for (const [field, value] of Object.entries(PLANTED)) {
+  test(`a first sign-in can’t create a record holding ${field}`, { skip }, async () => {
     await reset()
-    await rut.assertFails(fsdk.setDoc(fsdk.doc(db('other', BEN), 'users', key(BEN)), firstSignIn(CARA)))
-  },
-)
+    const ref = fsdk.doc(db('user', BEN), 'users', key(BEN))
+    await rut.assertFails(fsdk.setDoc(ref, { ...firstSignIn(BEN), [field]: value }))
+  })
+}
 
 test('the rules file still holds the protections a deploy must not drop', () => {
+  assert.match(RULES, /function verified\(\)/)
   assert.match(RULES, /email_verified == true/)
+  assert.match(RULES, /hasOnly\(\['email', 'name', 'photoURL', 'lastLogin', 'activated'\]\)/)
+  assert.match(RULES, /userId == request\.auth\.token\.email\.replace\('\[\.\]', '_'\)/)
   assert.match(RULES, /allow list: if isOwner\(\);/)
   for (const field of Object.keys(PROTECTED)) assert.match(RULES, new RegExp(`'${field}'`))
 })

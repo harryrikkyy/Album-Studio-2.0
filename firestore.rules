@@ -53,24 +53,31 @@ service cloud.firestore {
 
       // NEW USER: the app may create its OWN record, but NEVER pre-activated and
       // NEVER with an expiry (closes the self-activation / free-license bypass).
+      // The id must be the one the app derives from the signed-in email
+      // (emailToUserKey: every '.' becomes '_'), so nobody can take the id of an
+      // address that hasn't signed in yet. Only the fields of a first sign-in are
+      // allowed, so nothing (a machine, a licence name) can be planted before
+      // the owner activates the record.
       allow create: if verified()
                     && request.auth.token.email == request.resource.data.email
-                    && request.resource.data.activated == false
-                    && !("expiresOn" in request.resource.data);
+                    && userId == request.auth.token.email.replace('[.]', '_')
+                    && request.resource.data.keys().hasOnly(['email', 'name', 'photoURL', 'lastLogin', 'activated'])
+                    && request.resource.data.activated == false;
 
       // RETURNING USER: the app may update its OWN login/machine details, but:
       //   - cannot touch activated / expiresOn / sig / lic* (payment integrity)
       //   - cannot change the account's email               (identity)
       //   - may only claim machineId when it is currently unbound (anti-theft);
       //     the owner can still re-assign the machine via the owner rule above.
+      //     A first sign-in writes no machineId at all, and reading a missing
+      //     field is an error (a refusal), so these read it with a default.
       allow update: if verified()
                     && request.auth.token.email == resource.data.email
                     && !request.resource.data.diff(resource.data).affectedKeys()
                          .hasAny(['activated', 'expiresOn', 'email', 'sig', 'licExpiresOn', 'licActivatedOn', 'licName'])
                     && (
-                         resource.data.machineId == null
-                      || resource.data.machineId == ''
-                      || request.resource.data.machineId == resource.data.machineId
+                         resource.data.get('machineId', '') in [null, '']
+                      || request.resource.data.get('machineId', '') == resource.data.get('machineId', '')
                     );
     }
   }

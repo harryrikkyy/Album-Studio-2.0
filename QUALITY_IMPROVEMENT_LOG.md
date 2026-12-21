@@ -357,23 +357,27 @@ rule tests of phase 6.
 Phase 6 covered security. `firestore.rules` now has tests: `test/rules/firestore_rules.test.js` tries `get`, `list`,
 `create`, `update` and `delete` as the owner, the record's own customer with a verified email, the same address
 unverified, another customer and an anonymous caller (25 cases), and goes on to each payment field (changed and
-deleted), machine claiming, the app's own writes and the owner with an unverified email; 50 tests in all. They run
+deleted), machine claiming, what a new record may hold and its id, the app's own writes in order and the owner
+with an unverified email; 59 tests in all. They run
 against the emulator under the offline demo project `demo-album-studio`, so they can't reach Creative Hubb's
 Firebase project, from a package of their own in `test/rules/` (the emulator tooling is 450 MB and never ships).
 The emulator needs Java, which this Mac doesn't have, so here they skip apart from one static check; a new CI job
-on Ubuntu installs Temurin 21, runs them and fails on any skip. That job hasn't run yet, because nothing is pushed,
-so Security stays at 8.5 until it passes. Writing them found a gap: `create` checks a record's email but not its
-id, so a customer could take the id of an address that hasn't signed in yet and lock its owner out until the owner
-removed the record. Nobody gains a licence by it. The fix is one line in the rules but needs a deploy, so it is
-documented in `SECURITY.md` and kept as a `todo` test. The Google-rename fix (`97b4c96`) is in the branch, with
+on Ubuntu installs Temurin 25 (firebase-tools 16 refuses older), runs them and fails on any skip. That job hasn't run yet, because nothing is pushed,
+so Security stays at 8.5 until it passes. Writing them, and the review after, found three weaknesses in the rules, now fixed in
+`firestore.rules` but not deployed: `create` checked a record's email but not its id, so a customer could take the
+id of an address that hasn't signed in yet and lock its owner out; `create` let a new record hold any field, such
+as a planted `machineId` or `licName`; and because reading a missing field is an error in the rules language, a
+customer's record with no `machineId` field (which is how the app's first sign-in leaves it) refused the
+customer's own updates. Nobody could gain a licence through any of them. Deploying is the owner's call, after the
+rule tests pass in CI; `SECURITY.md` says what to check first. The Google-rename fix (`97b4c96`) is in the branch, with
 tests in the shared and backend suites, and the rule tests check `licName` both ways. The interface's Content
 Security Policy is tighter: `default-src 'none'`, scripts, styles and images only from the app itself, and no more
 inline styles or `data:` and `blob:` images, none of which the interface used (Preact sets styles through the
 CSSOM). Every place was opened in a browser under the new policy with no violation, and `native/ui/test/csp.test.ts`
-pins the policy and scans the source for anything that would need an allowance. The packaged app still has to be
+pins the policy and scans the source for the usual things that would need an allowance. The packaged app still has to be
 checked by hand, since WebKit runs it. The licence signer had no behaviour test; `test/license_signer.test.js` now
 runs it on a free loopback port with a throwaway key. `SECURITY.md` holds the threat model: assets, attackers,
-each trust boundary with its control and the test that checks it, and the known gaps. Fifteen mutants of the policy,
+each trust boundary with its control and the test that checks it, and the known gaps. Twenty mutants of the policy,
 the signer and the rules file each failed a new test; mutants of the rules' logic wait for the emulator in CI.
 
 ## Phases
@@ -398,8 +402,8 @@ the signer and the rules file each failed a new test; mutants of the rules' logi
 
 ## Open items
 
-- Phase 6: the rule matrix has run only as far as its static check; its first CI run needs a push. The create
-  rule should tie a record's id to the signed-in email (`SECURITY.md`, known gaps), which needs a rules deploy.
+- Phase 6: the rule matrix has run only as far as its static check; its first CI run needs a push. The three
+  rule fixes (`SECURITY.md`, known gaps) need a deploy once that run passes.
   The tightened Content Security Policy has been checked in a browser, not yet in the packaged app.
 
 - Phase 4: Codex's code added 26 long lines; its two over-complex functions, `requestOf` and
