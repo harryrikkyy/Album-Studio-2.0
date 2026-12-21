@@ -31,26 +31,15 @@ async function albumHistoryPaths(album) {
 }
 
 /**
- * Delivery history lives in the album's output folder, which an album that was never rendered
- * doesn't have yet: then its history is empty.
- * @param {Record<string, string>} paths
- */
-async function deliveryUsage(paths) {
-  try {
-    return await deliveryHistoryUsage(paths)
-  } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return { bytes: 0, files: 0, histories: 0 }
-    throw error
-  }
-}
-
-/**
  * Sizes of the album's two histories, as album-scope entries for `storage.usage`.
  * @param {string} album
  */
 async function albumHistoryUsage(album) {
   const { file, delivery } = await albumHistoryPaths(album)
-  const [deliveries, saves] = await Promise.all([deliveryUsage(delivery), projectTransaction.projectHistoryUsage(file)])
+  const [deliveries, saves] = await Promise.all([
+    deliveryHistoryUsage(delivery),
+    projectTransaction.projectHistoryUsage(file),
+  ])
   return [deliveries, saves].map((usage, i) => ({
     ...HISTORIES[i],
     scope: 'album',

@@ -169,15 +169,40 @@ test('removal: a lease lost after the project saves stops it before deliveries a
   assert.equal(names(a.deliveryRoot).length, 5, 'no delivery was touched')
 })
 
-test("an output folder that can't be reached is reported, not taken for an empty history", async (t) => {
+test("an output folder that can't be reached: Settings sizes it as empty, and removal reports it", async (t) => {
   const a = await album(t, { saves: 4 })
   // The album's output folder sits under a plain file, as when a drive's folder was replaced.
   fs.writeFileSync(path.join(a.root, 'a file'), 'x')
   const data = JSON.parse(fs.readFileSync(a.file, 'utf8'))
   data.workspace.outputToken = path.join(a.root, 'a file', 'out')
   await saveProject(a.file, data, revision(fs.readFileSync(a.file)), owned)
-  await assert.rejects(albumHistoryUsage(a.proj), { code: 'ENOTDIR' })
+  // Settings still sizes it, as empty; removal reports it.
+  assert.deepEqual(
+    (await albumHistoryUsage(a.proj)).map((entry) => entry.bytes > 0),
+    [false, true],
+  )
   await assert.rejects(pruneAlbumHistory(a.proj), { code: 'ENOTDIR' })
+})
+
+test('sizes: measuring only reads, and works through a linked or read-only output folder', async (t) => {
+  const a = await album(t, { deliveries: 2 })
+  const before = await albumHistoryUsage(a.proj)
+  // The output folder moved to another drive and linked back, as some studios do.
+  const moved = path.join(a.root, 'moved-out')
+  fs.renameSync(path.join(a.root, 'out'), moved)
+  fs.symlinkSync(moved, path.join(a.root, 'out'))
+  assert.deepEqual(await albumHistoryUsage(a.proj), before)
+  // An album rendered into a read-only folder with no metadata yet: nothing is made there.
+  const fresh = await album(t, {})
+  const listing = fs.readdirSync(path.join(fresh.root, 'out')).sort()
+  fs.chmodSync(path.join(fresh.root, 'out'), 0o555)
+  try {
+    assert.equal((await albumHistoryUsage(fresh.proj))[0].bytes, 0)
+  } finally {
+    fs.chmodSync(path.join(fresh.root, 'out'), 0o755)
+  }
+  assert.deepEqual(fs.readdirSync(path.join(fresh.root, 'out')).sort(), listing)
+  assert.equal(fs.existsSync(path.join(fresh.root, 'out', '.album-studio')), false)
 })
 
 test('removal: another operation meanwhile is told the album is busy removing history', async (t) => {

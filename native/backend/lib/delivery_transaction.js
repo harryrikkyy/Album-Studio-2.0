@@ -1232,12 +1232,15 @@ async function publishDelivery(files, cache, suppliedStage, options = {}) {
 }
 
 /**
- * Sizes of this delivery's retained history.
+ * Sizes of this delivery's retained history. It only reads: unlike publishing, it neither makes
+ * nor checks the delivery folders, so Settings can size any album, and a folder it can't read
+ * counts as empty.
  * @param {Record<string, string>} paths
  */
 async function deliveryHistoryUsage(paths) {
-  const context = await contextOf(paths)
-  return historyUsage(path.join(context.metadata, HISTORY))
+  if (!paths || typeof paths.cache !== 'string' || !path.isAbsolute(paths.cache))
+    throw new Error('Delivery paths must be absolute.')
+  return historyUsage(path.join(path.dirname(paths.cache), HISTORY))
 }
 
 /**
