@@ -191,6 +191,7 @@ test('Settings: theme radios, retention and storage controls are named', async (
   for (const name of ['Close', 'Refresh storage', 'Clear', 'Show retained work'])
     assert.ok(screen.getByRole('button', { name }), name)
   assert.ok(screen.getByRole('spinbutton', { name: 'Print height in inches' }))
+  assert.equal(screen.queryByRole('region', { name: /Album history/ }), null, 'no history without an album')
   assert.deepEqual(await seriousViolations(), [])
   fireEvent.click(screen.getByRole('button', { name: 'Refresh storage' }))
   await settle(10)
@@ -220,7 +221,7 @@ test('Settings: album history is listed with its size and can never be sent to s
   assert.match(history.textContent!, /Project save history.*empty/)
   assert.equal(history.querySelectorAll('button').length, 0, 'no Clear button for a history')
   // The cache total leaves history out: 3 MB of RAW previews and 1 MB of developed photos.
-  assert.match(screen.getByRole('heading', { name: /^Caches/ }).textContent!, /4(\.0)? MB/)
+  assert.equal(screen.getByRole('heading', { name: /^Caches/ }).textContent, 'Caches 4.0 MB')
   const clears = screen.getAllByRole('button', { name: 'Clear' })
   assert.equal(clears.length, 2)
   for (const button of clears) {

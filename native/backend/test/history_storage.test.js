@@ -169,6 +169,34 @@ test('removal: a lease lost after the project saves stops it before deliveries a
   assert.equal(names(a.deliveryRoot).length, 5, 'no delivery was touched')
 })
 
+test("an output folder that can't be reached is reported, not taken for an empty history", async (t) => {
+  const a = await album(t, { saves: 4 })
+  // The album's output folder sits under a plain file, as when a drive's folder was replaced.
+  fs.writeFileSync(path.join(a.root, 'a file'), 'x')
+  const data = JSON.parse(fs.readFileSync(a.file, 'utf8'))
+  data.workspace.outputToken = path.join(a.root, 'a file', 'out')
+  await saveProject(a.file, data, revision(fs.readFileSync(a.file)), owned)
+  await assert.rejects(albumHistoryUsage(a.proj), { code: 'ENOTDIR' })
+  await assert.rejects(pruneAlbumHistory(a.proj), { code: 'ENOTDIR' })
+})
+
+test('removal: another operation meanwhile is told the album is busy removing history', async (t) => {
+  const a = await album(t, { saves: 4 })
+  const transaction = require('../lib/project_transaction')
+  const prune = transaction.pruneProjectHistory
+  /** @type {unknown} */
+  let refusal
+  t.mock.method(transaction, 'pruneProjectHistory', async (/** @type {string} */ file, /** @type {any} */ options) => {
+    refusal = await acquireProjectLease(a.proj, { kind: 'edit' }).then(
+      (lease) => lease.release(),
+      (/** @type {Error} */ error) => error.message,
+    )
+    return prune(file, options)
+  })
+  await pruneAlbumHistory(a.proj)
+  assert.match(String(refusal), /busy in another history removal operation/)
+})
+
 // ── The prune-history command ───────────────────────────────────────────────
 
 const command = require('../../../scripts/prune-history')
@@ -176,15 +204,15 @@ const command = require('../../../scripts/prune-history')
 test('command: reads an album folder, --keep and --dry-run, and refuses anything else', () => {
   assert.deepEqual(command.parse(['/a']), { album: '/a', keep: 3, dryRun: false })
   assert.deepEqual(command.parse(['--keep', '0', '/a', '--dry-run']), { album: '/a', keep: 0, dryRun: true })
-  for (const argv of [
-    [],
-    ['/a', '/b'],
-    ['/a', '--keep'],
-    ['/a', '--keep', '-1'],
-    ['/a', '--keep', '2.5'],
-    ['/a', '-x'],
+  for (const [argv, reason] of [
+    [[], /^Usage: npm run history:prune/],
+    [['/a', '/b'], /^Give one album folder\. Usage/],
+    [['/a', '--keep'], /^--keep needs a whole number\. Usage/],
+    [['/a', '--keep', '-1'], /^--keep needs a whole number/],
+    [['/a', '--keep', '2.5'], /^--keep needs a whole number/],
+    [['-x', '/a'], /^Unknown option -x\. Usage/],
   ])
-    assert.throws(() => command.parse(argv), /Usage: npm run history:prune/, argv.join(' '))
+    assert.throws(() => command.parse(/** @type {string[]} */ (argv)), { message: reason }, String(argv))
 })
 
 test('command: --dry-run measures and removes nothing; a run removes and prints what stayed', async (t) => {
