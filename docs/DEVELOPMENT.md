@@ -91,6 +91,7 @@ Two environment settings help with testing:
 | `npm run check:architecture` | Dependency boundaries, module reachability, canonical contracts and the packaged closure |
 | `node native/scripts/engine.mjs test-node` | All three application suites against the pinned CLI/helper (`npm run test:strict`), with coverage limits on the shared and backend suites; rejects skips |
 | `npm --prefix native/ui run build` | Production interface assets |
+| `npm run test:rules` | The Firestore rule matrix against the emulator (`npm ci --prefix test/rules` once; needs Java 21+, so CI runs it when this Mac lacks Java; see [SECURITY.md](../SECURITY.md#testing-the-rules)) |
 | `cargo fmt --all -- --check`, `cargo test --workspace --locked --features heif` | Native workspace (in `native/photocraft`) |
 | `cargo clippy --workspace --all-targets --locked --features heif -- -D warnings`, `cargo xtask layers` | Native lint and dependency boundaries |
 | `cargo xtask test-corpus` | Checksum-verified real-file engine corpus |
@@ -178,7 +179,7 @@ drawn is checked: run the suite before and after, and compare the folders.
 Sign-in uses the same Creative Hubb accounts as the Album Toolkit:
 - Google sign-in happens in the user's browser.
 - The user's record lives in Firestore (`firestore.rules`): activated, an expiry date, one
-  machine.
+  machine. The rules' tests are in `test/rules/`.
 - The licence is saved to `~/.ch_toolkit_license`. The licence server in `server/` signs it and the
   app verifies it with `src/license_public_key.pem`; the owner's admin panel, outside this
   repository, calls that server.

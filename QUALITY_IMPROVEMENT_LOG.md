@@ -16,10 +16,10 @@ Re-scored after every phase from measurements; an area that misses its target sa
 | Tooling & CI | 7.5 | 9 | 9.5 |
 | Data integrity & reliability | 8 | 8 | 9 |
 | Readability | 5.5 | 9 | 9 |
-| Security & licensing | 7.5 | 7.5 | 9 |
+| Security & licensing | 7.5 | 8.5 | 9 |
 | Performance | 7.5 | 7.5 | 9 |
 | Docs & repo hygiene | 5 | 9 | 9 |
-| **Average** | **7.2** | **8.6** | **9.1** |
+| **Average** | **7.2** | **8.7** | **9.1** |
 
 Docs reached 9 in phase 1: tracked `docs/` fell from 19.5 MB to 2.4 MB with no raw logs (all
 archived with checksums), the 1,368-line log became this page, `PRODUCT.md`, the licence server
@@ -354,6 +354,28 @@ and rejects any skip. Coverage limits rise to shared 92% of lines and 90% of bra
 (measured 97.1/93.9 and 97.1/93.1), and the interface 85% of lines. Testing is 9: its last half point needs the
 rule tests of phase 6.
 
+Phase 6 covered security. `firestore.rules` now has tests: `test/rules/firestore_rules.test.js` tries `get`, `list`,
+`create`, `update` and `delete` as the owner, the record's own customer with a verified email, the same address
+unverified, another customer and an anonymous caller (25 cases), and goes on to each payment field (changed and
+deleted), machine claiming, the app's own writes and the owner with an unverified email; 50 tests in all. They run
+against the emulator under the offline demo project `demo-album-studio`, so they can't reach Creative Hubb's
+Firebase project, from a package of their own in `test/rules/` (the emulator tooling is 450 MB and never ships).
+The emulator needs Java, which this Mac doesn't have, so here they skip apart from one static check; a new CI job
+on Ubuntu installs Temurin 21, runs them and fails on any skip. That job hasn't run yet, because nothing is pushed,
+so Security stays at 8.5 until it passes. Writing them found a gap: `create` checks a record's email but not its
+id, so a customer could take the id of an address that hasn't signed in yet and lock its owner out until the owner
+removed the record. Nobody gains a licence by it. The fix is one line in the rules but needs a deploy, so it is
+documented in `SECURITY.md` and kept as a `todo` test. The Google-rename fix (`97b4c96`) is in the branch, with
+tests in the shared and backend suites, and the rule tests check `licName` both ways. The interface's Content
+Security Policy is tighter: `default-src 'none'`, scripts, styles and images only from the app itself, and no more
+inline styles or `data:` and `blob:` images, none of which the interface used (Preact sets styles through the
+CSSOM). Every place was opened in a browser under the new policy with no violation, and `native/ui/test/csp.test.ts`
+pins the policy and scans the source for anything that would need an allowance. The packaged app still has to be
+checked by hand, since WebKit runs it. The licence signer had no behaviour test; `test/license_signer.test.js` now
+runs it on a free loopback port with a throwaway key. `SECURITY.md` holds the threat model: assets, attackers,
+each trust boundary with its control and the test that checks it, and the known gaps. Fifteen mutants of the policy,
+the signer and the rules file each failed a new test; mutants of the rules' logic wait for the emulator in CI.
+
 ## Phases
 
 | Phase | Status |
@@ -371,9 +393,14 @@ rule tests of phase 6.
 | 4c. Long lines and lint limits | Done 2026-11-09 |
 | 4d. Strict backend typecheck | Done 2026-11-14 |
 | 5. Testing and UI | Done 2026-11-14 |
-| 6–7 | Not started |
+| 6. Security | Done locally 2026-12-21; the rule matrix awaits its first CI run |
+| 7 | Not started |
 
 ## Open items
+
+- Phase 6: the rule matrix has run only as far as its static check; its first CI run needs a push. The create
+  rule should tie a record's id to the signed-in email (`SECURITY.md`, known gaps), which needs a rules deploy.
+  The tightened Content Security Policy has been checked in a browser, not yet in the packaged app.
 
 - Phase 4: Codex's code added 26 long lines; its two over-complex functions, `requestOf` and
   `validateExpectation`, were split in 4b-2. The 10,000-entry message names the wrong operation in
