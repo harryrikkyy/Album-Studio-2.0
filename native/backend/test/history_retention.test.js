@@ -12,7 +12,7 @@ const path = require('path')
 const { tmpdir } = require('./fixtures')
 const { publishDelivery, deliveryHistoryUsage, pruneDeliveryHistory } = require('../lib/delivery_transaction')
 const { saveProject, projectHistoryUsage, pruneProjectHistory } = require('../lib/project_transaction')
-const { pruneHistories, historyUsage, REMOVING } = require('../lib/history_retention')
+const { pruneHistories, historyUsage, REMOVING, MARKER } = require('../lib/history_retention')
 
 // ── Delivery ─────────────────────────────────────────────────────────────────
 
@@ -133,19 +133,53 @@ test('delivery: an interrupted removal is finished by the next one', async (t) =
   const unlink = fs.promises.unlink
   let calls = 0
   t.mock.method(fs.promises, 'unlink', async (/** @type {string} */ file) => {
-    if (++calls === 3) throw Object.assign(new Error('the Mac went to sleep'), { code: 'EIO' })
+    // From the third file on, nothing can be removed: the drive went away mid-removal.
+    if (file.startsWith(d.root) && ++calls >= 3)
+      throw Object.assign(new Error('the Mac went to sleep'), { code: 'EIO' })
     return unlink(file)
   })
-  await assert.rejects(pruneDeliveryHistory(d.paths), /went to sleep/)
+  const first = await pruneDeliveryHistory(d.paths)
   t.mock.restoreAll()
+  assert.deepEqual(first.removed, [])
   const partial = fs.readdirSync(d.root).filter((name) => name.startsWith(REMOVING))
-  assert.deepEqual(partial, [REMOVING + d.names[0]], 'the oldest goes first')
-  assert.ok(fs.readdirSync(path.join(d.root, partial[0])).length > 0, 'the removal stopped part way')
+  assert.deepEqual(
+    partial.sort(),
+    d.names
+      .slice(0, 2)
+      .map((n) => REMOVING + n)
+      .sort(),
+  )
+  for (const name of partial) assert.match(first.kept.find((k) => k.name === name)?.reason ?? '', /went to sleep/)
+  assert.ok(fs.readdirSync(path.join(d.root, REMOVING + d.names[0])).length > 1, 'the removal stopped part way')
   const result = await pruneDeliveryHistory(d.paths)
   assert.deepEqual(result.removed.sort(), d.names.slice(0, 2).sort())
   assert.ok(!result.kept.some((k) => k.name.startsWith(REMOVING)), 'a finished removal is not reported as kept')
   assert.ok(!fs.readdirSync(d.root).some((name) => name.startsWith(REMOVING)))
   assert.equal(fs.readdirSync(d.root).filter((name) => d.names.includes(name)).length, 3)
+})
+
+test('delivery: a forged journal and a hand copy of a history are kept, never counted', async (t) => {
+  const d = await delivered(t, 1)
+  const forged = path.join(d.root, 'delivery-forged')
+  fs.mkdirSync(forged)
+  fs.writeFileSync(path.join(forged, 'journal.json'), JSON.stringify({ phase: 'committed', entries: [] }))
+  // Copied under a name no stage has, its journal edited to match.
+  const renamed = path.join(d.root, 'renamed')
+  fs.cpSync(d.histories[0], renamed, { recursive: true })
+  const journal = JSON.parse(fs.readFileSync(path.join(renamed, 'journal.json'), 'utf8'))
+  fs.writeFileSync(
+    path.join(renamed, 'journal.json'),
+    JSON.stringify({ ...journal, stage: path.join(path.dirname(d.root), 'renamed') }),
+  )
+  const copy = path.join(d.root, 'delivery-copyaa')
+  fs.cpSync(d.histories[0], copy, { recursive: true, preserveTimestamps: true })
+  const result = await pruneDeliveryHistory(d.paths, { keep: 0 })
+  assert.deepEqual(result.removed, [path.basename(d.histories[0])])
+  const reasons = Object.fromEntries(result.kept.map((k) => [k.name, k.reason]))
+  assert.match(reasons['delivery-forged'], /Invalid delivery recovery journal/)
+  assert.match(reasons['delivery-copyaa'], /Invalid delivery recovery journal/)
+  assert.match(reasons.renamed, /not a delivery stage name/)
+  assert.ok(fs.existsSync(copy) && fs.existsSync(forged))
 })
 
 test('delivery: removal waits for no one; it refuses while another process holds the album lock', async (t) => {
@@ -202,10 +236,10 @@ test('project: an interrupted removal is finished by the next one', async (t) =>
   const unlink = fs.promises.unlink
   let calls = 0
   t.mock.method(fs.promises, 'unlink', async (/** @type {string} */ file) => {
-    if (++calls === 2) throw Object.assign(new Error('the drive was unplugged'), { code: 'EIO' })
+    if (++calls >= 2) throw Object.assign(new Error('the drive was unplugged'), { code: 'EIO' })
     return unlink(file)
   })
-  await assert.rejects(pruneProjectHistory(p.file, owned), /unplugged/)
+  assert.deepEqual((await pruneProjectHistory(p.file, owned)).removed, [])
   t.mock.restoreAll()
   assert.ok(fs.readdirSync(p.root).some((name) => name.startsWith(REMOVING)))
   const result = await pruneProjectHistory(p.file, owned)
@@ -257,18 +291,82 @@ test('a missing history folder is empty, and keep must be a whole number', async
     )
 })
 
-test('a removal decided earlier keeps a folder holding anything but plain files', async (t) => {
+const reasons0 = (/** @type {{ kept: { name: string, reason: string }[] }} */ r) =>
+  Object.fromEntries(r.kept.map((k) => [k.name, k.reason]))
+
+/** Writes a decision marker naming each file in `dir` as it is now, as a removal does. */
+function markDecided(dir) {
+  const files = {}
+  for (const name of fs.readdirSync(dir)) {
+    const info = fs.lstatSync(path.join(dir, name), { bigint: true })
+    files[name] = [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].map(String).join(':')
+  }
+  fs.writeFileSync(path.join(dir, MARKER), JSON.stringify({ version: 1, files }))
+}
+
+test('a leftover removal deletes only the files its marker names, unchanged, and never follows a link', async (t) => {
   const root = fs.realpathSync(tmpdir())
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
-  const decided = path.join(root, `${REMOVING}save-x`)
-  fs.mkdirSync(decided)
-  fs.writeFileSync(path.join(decided, 'a'), 'a')
-  fs.linkSync(path.join(decided, 'a'), path.join(root, 'linked-elsewhere'))
-  await assert.rejects(
-    pruneHistories(root, async () => ({ committed: true, time: 0 })),
-    /not a plain file/,
+  const history = path.join(root, 'history')
+  fs.mkdirSync(history)
+  const folder = (/** @type {string} */ name, /** @type {Record<string, string>} */ files) => {
+    fs.mkdirSync(path.join(history, name))
+    for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(history, name, file), text)
+    return path.join(history, name)
+  }
+  // A link to a folder elsewhere, named as a leftover removal.
+  fs.mkdirSync(path.join(root, 'victim'))
+  fs.writeFileSync(path.join(root, 'victim', 'precious.txt'), 'keep me')
+  fs.symlinkSync(path.join(root, 'victim'), path.join(history, `${REMOVING}linked`))
+  // A plain file named as one.
+  fs.writeFileSync(path.join(history, `${REMOVING}file`), 'x')
+  // Decided, then a file replaced (a new inode, as an editor's save makes) and one added.
+  const replaced = folder(`${REMOVING}replaced`, { a: 'a', b: 'b' })
+  markDecided(replaced)
+  fs.rmSync(path.join(replaced, 'b'))
+  fs.writeFileSync(path.join(replaced, 'b'), 'b')
+  const added = folder(`${REMOVING}added`, { a: 'a' })
+  markDecided(added)
+  fs.writeFileSync(path.join(added, 'notes.txt'), 'a customer file')
+  // Decided and untouched: finished.
+  markDecided(folder(`${REMOVING}done`, { a: 'a', b: 'b' }))
+  // Renamed but never marked: renamed back and examined afresh, unless its name is taken.
+  folder(`${REMOVING}unmarked`, { a: 'a' })
+  folder(`${REMOVING}taken`, { a: 'a' })
+  folder('taken', { b: 'b' })
+  const examined = []
+  const result = await pruneHistories(
+    history,
+    async (_dir, name) => {
+      examined.push(name)
+      return { committed: true, time: 0 }
+    },
+    { keep: 5 },
   )
-  assert.ok(fs.existsSync(path.join(decided, 'a')))
+  assert.deepEqual(result.removed, ['done'])
+  assert.deepEqual(examined.sort(), ['taken', 'unmarked'])
+  assert.match(reasons0(result)[`${REMOVING}taken`], /original name is taken/)
+  assert.deepEqual(fs.readdirSync(path.join(history, `${REMOVING}taken`)), ['a'])
+  assert.equal(fs.readFileSync(path.join(root, 'victim', 'precious.txt'), 'utf8'), 'keep me')
+  const reasons = Object.fromEntries(result.kept.map((k) => [k.name, k.reason]))
+  assert.equal(reasons[`${REMOVING}linked`], 'not a history folder')
+  assert.equal(reasons[`${REMOVING}file`], 'not a history folder')
+  assert.match(reasons[`${REMOVING}replaced`], /changed or was added/)
+  assert.match(reasons[`${REMOVING}added`], /changed or was added/)
+  assert.ok(fs.existsSync(path.join(added, 'notes.txt')))
+  assert.deepEqual(fs.readdirSync(path.join(history, 'unmarked')), ['a'])
+})
+
+test('a removal keeps a history holding a file with another link', async (t) => {
+  const root = fs.realpathSync(tmpdir())
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  fs.mkdirSync(path.join(root, 'h1'))
+  fs.writeFileSync(path.join(root, 'h1', 'a'), 'a')
+  fs.linkSync(path.join(root, 'h1', 'a'), path.join(root, 'linked-elsewhere'))
+  const result = await pruneHistories(path.join(root), async () => ({ committed: true, time: 0 }), { keep: 0 })
+  assert.deepEqual(result.removed, [])
+  assert.match(result.kept.find((k) => k.name === 'h1')?.reason ?? '', /not a plain file/)
+  assert.ok(fs.existsSync(path.join(root, 'h1', 'a')), 'renamed back under its own name')
 })
 
 test('the check runs before each history is examined and before each removal, a leftover one included', async (t) => {
@@ -278,6 +376,7 @@ test('the check runs before each history is examined and before each removal, a 
     fs.mkdirSync(path.join(root, name))
     fs.writeFileSync(path.join(root, name, 'f'), name)
   }
+  markDecided(path.join(root, `${REMOVING}h0`))
   /** @type {string[]} */
   const events = []
   const result = await pruneHistories(
@@ -297,8 +396,28 @@ test('the check runs before each history is examined and before each removal, a 
     'examine h2',
     'check',
     'examine h3',
-    'check', // before removing h1
+    'check', // before renaming h1
     'examine h1', // checked again once renamed
+    'check', // before emptying it
   ])
   assert.deepEqual(fs.readdirSync(root).sort(), ['h2', 'h3'])
+})
+
+test('a lease lost after the second check leaves the history under its own name', async (t) => {
+  const root = fs.realpathSync(tmpdir())
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  fs.mkdirSync(path.join(root, 'h1'))
+  fs.writeFileSync(path.join(root, 'h1', 'f'), 'f')
+  let checks = 0
+  await assert.rejects(
+    pruneHistories(root, async () => ({ committed: true, time: 0 }), {
+      keep: 0,
+      check: () => {
+        if (++checks === 3) throw new Error('lease lost')
+      },
+    }),
+    /lease lost/,
+  )
+  assert.deepEqual(fs.readdirSync(root), ['h1'])
+  assert.deepEqual(fs.readdirSync(path.join(root, 'h1')), ['f'])
 })

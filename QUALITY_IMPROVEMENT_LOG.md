@@ -384,19 +384,26 @@ Phase 7 covered performance and storage. Delivery and project saves read each by
 wrote it: the journal check before installing, before retiring and after retiring hashed every retained snapshot
 again although nothing had touched it. Each publication now remembers a snapshot's digest with the identity it was
 read at (device, inode, size, modification and change time) and reads it again only when that changes; recovery in
-a later run still reads everything. Reads per payload byte fell from 8 to 5 for a first delivery, 16 to 9 for one
+a later run still reads everything. With one-second timestamps (HFS+, as on the albums drive) a same-size
+rewrite within the second it was read goes unseen until recovery or history removal, which read every byte; renders
+accept the same limit. Bytes hashed per payload byte fell from 8 to 5 for a first delivery, 16 to 9 for one
 that replaces earlier files, 17 to 11 for a project save and 23 to 15 when a `.bak` already exists. Budget tests
 pin those numbers, so every publish path (renders, files, delivery, projects) now has one, and a snapshot rewritten
 in place while its stage retires is read again and reported. `lib/history_retention.js` sizes a delivery or
-project history and removes all but the newest three committed histories: each is validated, renamed to
-`.removing-<name>`, validated again, then emptied file by file, and a removal that was interrupted is finished by
-the next one. Rolled-back, edited and unknown histories stay, with the reason. Delivery removes under its lock and
+project history and removes all but the newest three committed histories: each is validated with the same identity
+checks recovery makes, renamed to `.removing-<name>`, validated again, and given a marker naming each file with its
+identity; emptying removes only those files, unchanged. A removal that was interrupted is finished by the next one
+through its marker, or renamed back and examined afresh if it has none; a link, a plain file or a changed folder
+under that name stays. Rolled-back, edited, copied and unknown histories stay, with the reason. Delivery removes under its lock and
 projects under the album lease; a lease lost part way stops the removal. Settings can't offer it yet: a new method
 changes the contract that the pinned engine embeds, and CI rejects the drift until the engine is re-pinned. The
 cache audit found that every app cache (lab thumbnails, RAW previews, Best-picks scores, template backdrops) is
 keyed by content, so an edited sheet or photo leaves its old entries behind, and Clear refuses any cache that isn't
 empty; macOS may purge them, since they live in `~/Library/Caches`. They are left as they are (1 MB here).
-Twenty-nine mutants, all caught once four tests were added. Performance and Reliability are 8.5: the caches, the
+The review found that a leftover `.removing-` link would have emptied the folder it pointed to, that leftovers
+were finished without any check, and that a delivery history was checked only against its own journal; the marker,
+the identity checks and five more tests fixed them. Fifty mutants, all caught once seven tests were added.
+Copying (not hashing) a file on HFS+ is a full read the budgets don't count. Performance and Reliability are 8.5: the caches, the
 file-publication histories and the Settings control keep them from 9.
 
 ## Phases

@@ -100,8 +100,10 @@ async function record(file, maximum = MAX_PROJECT_BYTES) {
  */
 /**
  * A retained snapshot, read again only when its identity has changed since this save last read it:
- * any write changes its size, modification or change time. Each journal check then costs one stat
- * per snapshot, not a pass over its bytes; recovery in a later run starts with nothing known.
+ * a write changes its size, modification or change time. Each journal check then costs one stat
+ * per snapshot, not a pass over its bytes; recovery in a later run starts with nothing known. With
+ * one-second timestamps (HFS+), a same-size rewrite within the second it was read goes unseen until
+ * recovery, or history removal, which reads every byte again; renders accept the same limit.
  * @param {KnownSnapshots | undefined} known
  * @param {string} file
  */

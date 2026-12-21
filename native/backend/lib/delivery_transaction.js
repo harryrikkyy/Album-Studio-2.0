@@ -168,9 +168,11 @@ async function fingerprint(file, flush = false, copyMetadata) {
 
 /**
  * A staged file's fingerprint, read again only when its identity has changed since this publication
- * last hashed it: any write changes its size, modification or change time. The journal checks
+ * last hashed it: a write changes its size, modification or change time. The journal checks
  * between publication steps cost one stat each, not a pass over every staged byte. Recovery in a
- * later run starts with nothing known and reads everything.
+ * later run starts with nothing known and reads everything. With one-second timestamps (HFS+), a
+ * same-size rewrite within the second it was hashed goes unseen until recovery, or history removal,
+ * which reads every byte again; renders accept the same limit.
  * @param {KnownFiles | undefined} known
  * @param {string} file
  * @param {boolean} [flush]
@@ -1249,9 +1251,11 @@ async function pruneDeliveryHistory(paths, { keep = 3 } = {}) {
   return locked(context, () =>
     pruneHistories(
       path.join(context.metadata, HISTORY),
-      async (dir) => {
+      async (dir, name) => {
         const journal = await readJournalFile(path.join(dir, JOURNAL))
-        if (!journal || !Array.isArray(journal.entries)) throw new Error('Its journal is not a delivery journal.')
+        // The same identity checks recovery makes: this album, and the stage this history was.
+        if (!STAGE.test(name)) throw new Error('Its name is not a delivery stage name.')
+        validateJournal(context, path.join(context.metadata, name), journal, undefined)
         if (journal.phase !== 'committed') return { committed: false, time: 0 }
         await validateStage(dir, journal)
         const marker = await fs.promises.lstat(path.join(dir, JOURNAL), { bigint: true })

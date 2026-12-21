@@ -4,9 +4,11 @@
 // asked for, never automatic, and keeps every history that isn't provably a committed, unmodified one.
 //
 // A history to remove is first checked by its owner's validator, then renamed to `.removing-<name>`
-// in the same folder (the point after which it will go), checked again there, and only then emptied
-// and removed. A removal interrupted part way leaves a `.removing-` folder, which the next removal
-// finishes: its history had already been validated twice.
+// in the same folder, checked again there, and then given a decision marker, `.removal.json`, naming
+// each of its files with the identity it had once checked (device, inode, size, modification and
+// change time). Emptying removes only files the marker names, unchanged; anything else keeps the
+// folder. A removal interrupted part way leaves a `.removing-` folder: with its marker, the next
+// removal finishes it by the same rule; without one, it is renamed back and examined afresh.
 
 'use strict'
 
@@ -14,6 +16,8 @@ const fs = require('fs')
 const path = require('path')
 
 const REMOVING = '.removing-'
+const MARKER = '.removal.json'
+const MAX_MARKER_BYTES = 1024 * 1024
 
 /**
  * @typedef {{ committed: boolean, time: number }} HistoryState
@@ -69,52 +73,112 @@ async function historyUsage(root) {
   return { bytes, files, histories }
 }
 
+/** @param {fs.BigIntStats} info */
+const identityOf = (info) =>
+  [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].map((value) => String(value)).join(':')
+
 /**
- * Empties and removes a history already decided on. Only regular files with one link are removed;
- * anything else stops the removal and stays.
+ * Writes the decision marker of a checked history: each file's identity now. Only plain files with
+ * one link can be named.
+ * @param {string} dir
+ */
+async function writeMarker(dir) {
+  /** @type {Record<string, string>} */
+  const files = {}
+  for (const name of await fs.promises.readdir(dir)) {
+    const file = path.join(dir, name),
+      info = await fs.promises.lstat(file, { bigint: true })
+    if (!info.isFile() || info.nlink !== 1n) throw new Error(`${file} is not a plain file of this history.`)
+    files[name] = identityOf(info)
+  }
+  const handle = await fs.promises.open(path.join(dir, MARKER), 'wx', 0o600)
+  try {
+    await handle.writeFile(JSON.stringify({ version: 1, files }))
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+  await syncDirectory(dir)
+}
+
+/**
+ * Empties and removes a history decided on, by its marker: every other entry must be a file the
+ * marker names, with the same identity, or nothing more is removed and the folder stays.
  * @param {string} dir
  */
 async function removeDecided(dir) {
+  const markerFile = path.join(dir, MARKER),
+    markerInfo = await fs.promises.lstat(markerFile)
+  if (!markerInfo.isFile() || markerInfo.size > MAX_MARKER_BYTES) throw new Error('Its removal marker is not valid.')
+  let files
+  try {
+    ;({ files } = JSON.parse(await fs.promises.readFile(markerFile, 'utf8')))
+  } catch (error) {
+    throw new Error('Its removal marker is not valid.', { cause: error })
+  }
+  if (!files || typeof files !== 'object') throw new Error('Its removal marker is not valid.')
   for (const name of await fs.promises.readdir(dir)) {
+    if (name === MARKER) continue
     const file = path.join(dir, name),
-      info = await fs.promises.lstat(file)
-    if (!info.isFile() || info.nlink !== 1)
-      throw new Error(`${file} is not a plain file of this history; it and its folder were kept.`)
+      info = await fs.promises.lstat(file, { bigint: true })
+    if (!info.isFile() || info.nlink !== 1n || identityOf(info) !== files[name])
+      throw new Error(`${file} changed or was added after the history was checked; it and its folder were kept.`)
     await fs.promises.unlink(file)
   }
+  await fs.promises.unlink(markerFile)
   await fs.promises.rmdir(dir)
   await syncDirectory(path.dirname(dir))
 }
 
 /**
- * Removes all but the newest `keep` committed histories in `root`. The caller holds the lock its
- * publications take, so no stage retires into `root` meanwhile. `check`, when given, runs before each
- * history is examined and before each is removed; what it throws stops the removal (a lost album
- * lease, say), unlike a validator's refusal, which only keeps that history.
+ * @typedef {{ name: string, reason: string }} Kept
+ * @typedef {{ removed: string[], kept: Kept[] }} Outcome
+ */
+
+/**
+ * Removals an earlier run was stopped during: finished by their marker, or, without one, renamed
+ * back to be examined afresh.
+ * @param {string} root
+ * @param {() => unknown} check
+ * @param {Outcome} outcome
+ */
+async function finishLeftovers(root, check, { removed, kept }) {
+  for (const name of (await fs.promises.readdir(root)).filter((n) => n.startsWith(REMOVING)).sort()) {
+    const decided = path.join(root, name),
+      original = path.join(root, name.slice(REMOVING.length)),
+      entry = await lstat(decided)
+    if (!entry || !entry.isDirectory() || entry.isSymbolicLink()) {
+      kept.push({ name, reason: 'not a history folder' })
+      continue
+    }
+    await check()
+    if (await lstat(path.join(decided, MARKER))) {
+      try {
+        await removeDecided(decided)
+        removed.push(name.slice(REMOVING.length))
+      } catch (error) {
+        kept.push({ name, reason: /** @type {Error} */ (error).message })
+      }
+    } else if (await lstat(original)) kept.push({ name, reason: `its original name is taken` })
+    else {
+      await fs.promises.rename(decided, original)
+      await syncDirectory(root)
+    }
+  }
+}
+
+/**
+ * The committed histories in `root`, oldest first; every other entry is kept, with the reason.
  * @param {string} root
  * @param {ClassifyHistory} classify
- * @param {{ keep?: number, check?: () => unknown }} [options]
- * @returns {Promise<{ removed: string[], kept: { name: string, reason: string }[] }>}
+ * @param {() => unknown} check
+ * @param {Kept[]} kept
  */
-async function pruneHistories(root, classify, { keep = 3, check = () => {} } = {}) {
-  if (!Number.isInteger(keep) || keep < 0) throw new Error('The number of histories to keep must be a whole number.')
-  /** @type {string[]} */
-  const removed = []
-  /** @type {{ name: string, reason: string }[]} */
-  const kept = []
-  const info = await lstat(root)
-  if (!info) return { removed, kept }
-  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(`${root} is not a history folder; it was kept.`)
-  const names = (await fs.promises.readdir(root)).sort()
-  // Finish removals an earlier run decided on and was stopped during.
-  for (const name of names.filter((n) => n.startsWith(REMOVING))) {
-    await check()
-    await removeDecided(path.join(root, name))
-    removed.push(name.slice(REMOVING.length))
-  }
+async function committedHistories(root, classify, check, kept) {
   /** @type {{ name: string, time: number }[]} */
   const committed = []
-  for (const name of names.filter((n) => !n.startsWith(REMOVING))) {
+  for (const name of (await fs.promises.readdir(root)).sort()) {
+    if (name.startsWith(REMOVING)) continue
     const dir = path.join(root, name),
       entry = await lstat(dir)
     if (!entry || !entry.isDirectory() || entry.isSymbolicLink()) {
@@ -130,27 +194,74 @@ async function pruneHistories(root, classify, { keep = 3, check = () => {} } = {
       kept.push({ name, reason: /** @type {Error} */ (error).message })
     }
   }
-  committed.sort((a, b) => a.time - b.time || a.name.localeCompare(b.name))
-  const newest = committed.splice(Math.max(0, committed.length - keep))
-  for (const { name } of newest) kept.push({ name, reason: 'one of the newest committed' })
-  for (const { name } of committed) {
-    const dir = path.join(root, name),
-      decided = path.join(root, REMOVING + name)
-    await check()
-    await fs.promises.rename(dir, decided)
-    await syncDirectory(root)
-    try {
-      if (!(await classify(decided, name)).committed) throw new Error('it is no longer a committed history')
-    } catch (error) {
-      await fs.promises.rename(decided, dir)
-      await syncDirectory(root)
-      kept.push({ name, reason: /** @type {Error} */ (error).message })
-      continue
-    }
-    await removeDecided(decided)
-    removed.push(name)
-  }
-  return { removed, kept }
+  return committed.sort((a, b) => a.time - b.time || a.name.localeCompare(b.name))
 }
 
-module.exports = { historyUsage, pruneHistories, REMOVING }
+/**
+ * Renames one committed history aside, checks it again, marks it, checks the lease, then empties it.
+ * A refusal keeps it (renamed back unless emptying had begun); a failed lease check stops everything.
+ * @param {string} root
+ * @param {string} name
+ * @param {ClassifyHistory} classify
+ * @param {() => unknown} check
+ * @param {Outcome} outcome
+ */
+async function removeOne(root, name, classify, check, { removed, kept }) {
+  const dir = path.join(root, name),
+    decided = path.join(root, REMOVING + name)
+  const putBack = async () => {
+    await fs.promises.rm(path.join(decided, MARKER), { force: true })
+    await fs.promises.rename(decided, dir)
+    await syncDirectory(root)
+  }
+  await check()
+  await fs.promises.rename(dir, decided)
+  await syncDirectory(root)
+  try {
+    if (!(await classify(decided, name)).committed) throw new Error('it is no longer a committed history')
+    await writeMarker(decided)
+  } catch (error) {
+    await putBack()
+    kept.push({ name, reason: /** @type {Error} */ (error).message })
+    return
+  }
+  try {
+    await check()
+  } catch (error) {
+    await putBack()
+    throw error
+  }
+  try {
+    await removeDecided(decided)
+    removed.push(name)
+  } catch (error) {
+    kept.push({ name: REMOVING + name, reason: /** @type {Error} */ (error).message })
+  }
+}
+
+/**
+ * Removes all but the newest `keep` committed histories in `root`. The caller holds the lock its
+ * publications take, so no stage retires into `root` meanwhile. `check`, when given, runs before each
+ * history is examined and before each is renamed and emptied; what it throws stops the removal (a lost
+ * album lease, say), unlike a validator's refusal, which only keeps that history.
+ * @param {string} root
+ * @param {ClassifyHistory} classify
+ * @param {{ keep?: number, check?: () => unknown }} [options]
+ * @returns {Promise<Outcome>}
+ */
+async function pruneHistories(root, classify, { keep = 3, check = () => {} } = {}) {
+  if (!Number.isInteger(keep) || keep < 0) throw new Error('The number of histories to keep must be a whole number.')
+  /** @type {Outcome} */
+  const outcome = { removed: [], kept: [] }
+  const info = await lstat(root)
+  if (!info) return outcome
+  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(`${root} is not a history folder; it was kept.`)
+  await finishLeftovers(root, check, outcome)
+  const committed = await committedHistories(root, classify, check, outcome.kept)
+  const newest = committed.splice(Math.max(0, committed.length - keep))
+  for (const { name } of newest) outcome.kept.push({ name, reason: 'one of the newest committed' })
+  for (const { name } of committed) await removeOne(root, name, classify, check, outcome)
+  return outcome
+}
+
+module.exports = { historyUsage, pruneHistories, REMOVING, MARKER }
