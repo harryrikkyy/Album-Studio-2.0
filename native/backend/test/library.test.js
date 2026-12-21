@@ -79,6 +79,15 @@ test('storage reports sizes and preserves nonempty caches without ownership evid
   let u = await storageUsage({ album: proj })
   const get = (id) => u.caches.find((c) => c.id === id)
   assert.deepEqual([get('raw-previews').bytes, get('raw').bytes, get('raw').scope], [1000, 500, 'album'])
+  assert.deepEqual(
+    ['delivery-history', 'project-history'].map((id) => [get(id).scope, get(id).bytes, get(id).files]),
+    [
+      ['album', 0, 0],
+      ['album', 0, 0],
+    ],
+  )
+  await assert.rejects(clearStorage({ ids: ['delivery-history'], album: proj }), /Unknown cache/)
+  assert.equal((await storageUsage()).caches.filter((c) => c.scope === 'album').length, 0, 'no album, no history')
   await assert.rejects(
     clearStorage({ ids: ['raw-previews', 'raw'], album: proj }),
     (error) => error.code === 'CACHE_CLEAR_PRESERVED',

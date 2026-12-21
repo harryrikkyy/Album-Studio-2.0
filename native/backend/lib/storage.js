@@ -4,6 +4,7 @@
 //     lab-naming thumbnails, Best-picks scores;
 //   an album's own (in its print-sheet folder, .album-studio): developed RAW photos and
 //     colour-adjusted copies used for rendering. Its render record stays.
+// With an album, usage also reports its delivery and project histories, which clearing never touches.
 
 'use strict'
 
@@ -97,6 +98,8 @@ async function storageUsage({ album } = {}) {
     albumCaches = await Promise.all(
       ALBUM.map(async (c) => ({ ...c, scope: 'album', ...(await sizeOf(path.join(dir, c.id))) })),
     )
+    // Delivery and project history: sizes only, since `storage.clear` can't name them yet.
+    albumCaches.push(...(await require('./history_storage').albumHistoryUsage(album)))
   }
   return {
     root: cacheRoot(),

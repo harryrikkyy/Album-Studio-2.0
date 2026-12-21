@@ -197,6 +197,41 @@ test('Settings: theme radios, retention and storage controls are named', async (
   assert.ok(requests.filter((r) => r.method === 'storage.usage').length >= 2)
 })
 
+test('Settings: album history is listed with its size and can never be sent to storage.clear', async () => {
+  state.album.value = albumFixture()
+  const entry = (id: string, label: string, scope: string, bytes: number) => ({ id, label, scope, bytes, files: 1 })
+  const usage = {
+    root: '/cache',
+    caches: [
+      entry('raw-previews', 'RAW previews', 'app', 3_000_000),
+      entry('raw', 'Developed RAW photos', 'album', 1_000_000),
+      entry('delivery-history', 'Delivery history', 'album', 40_000_000),
+      entry('project-history', 'Project save history', 'album', 0),
+    ],
+  }
+  answer('storage.usage', usage)
+  answer('storage.clear', usage)
+  render(<SettingsDialog />)
+  openSettings()
+  await settle(20)
+  const history = screen.getByRole('region', { name: /Album history/ })
+  assert.match(history.textContent!, /Album history\s*40(\.0)? MB/)
+  assert.match(history.textContent!, /Delivery history.*40(\.0)? MB/)
+  assert.match(history.textContent!, /Project save history.*empty/)
+  assert.equal(history.querySelectorAll('button').length, 0, 'no Clear button for a history')
+  // The cache total leaves history out: 3 MB of RAW previews and 1 MB of developed photos.
+  assert.match(screen.getByRole('heading', { name: /^Caches/ }).textContent!, /4(\.0)? MB/)
+  const clears = screen.getAllByRole('button', { name: 'Clear' })
+  assert.equal(clears.length, 2)
+  for (const button of clears) {
+    fireEvent.click(button)
+    await settle(10)
+  }
+  const cleared = requests.filter((r) => r.method === 'storage.clear').map((r) => r.params.ids)
+  assert.deepEqual(cleared, [['raw-previews'], ['raw']])
+  assert.deepEqual(await seriousViolations(), [])
+})
+
 test('Album settings: folders and collections can be added or taken out; Cancel closes', async () => {
   state.album.value = albumFixture()
   render(<AlbumSettingsDialog />)

@@ -13,7 +13,21 @@ import { exportSettings, megabytes, setExportSettings } from '../exporting'
 import { running } from '../render'
 import { album, setTheme, stored, store, theme, toast } from '../state'
 import { Button, IconButton, Segmented } from '../ui/controls'
-import type { StorageUsage } from '../../../contracts/types'
+import type { StorageClearParams, StorageUsage } from '../../../contracts/types'
+
+// The caches `storage.clear` can name. Anything else `storage.usage` reports, such as an album's
+// delivery and project history, is shown with its size and can't be cleared from here.
+const CLEARABLE: readonly StorageClearParams['ids'][number][] = [
+  'templates',
+  'raw-previews',
+  'lab-thumbs',
+  'picks',
+  'raw',
+  'adjusted',
+]
+const clearable = (id: string): id is StorageClearParams['ids'][number] => (CLEARABLE as readonly string[]).includes(id)
+type Entry = StorageUsage['caches'][number]
+type Clearable = Entry & { id: StorageClearParams['ids'][number] }
 
 const open = signal(false)
 export const openSettings = () => {
@@ -55,9 +69,11 @@ export function SettingsDialog() {
   }, [open.value, a?.path])
 
   const s = exportSettings.value
-  const total = (usage?.caches ?? []).reduce((n, c) => n + c.bytes, 0)
+  const caches = (usage?.caches ?? []).filter((c): c is Clearable => clearable(c.id))
+  const histories = (usage?.caches ?? []).filter((c) => !clearable(c.id))
+  const total = caches.reduce((n, c) => n + c.bytes, 0)
   const measuring = !usage && !cacheError
-  const clear = async (ids: string[]) => {
+  const clear = async (ids: StorageClearParams['ids']) => {
     const request = ++cacheRequest.current
     setClearing(true)
     try {
@@ -209,16 +225,13 @@ export function SettingsDialog() {
               <h4>
                 Caches <span class="count">{total ? megabytes(total) : 'empty'}</span>
               </h4>
-              {usage.caches.length === 0 ? (
+              {caches.length === 0 ? (
                 <p class="muted">No caches found.</p>
               ) : (
                 <ul class="set-caches">
-                  {usage.caches.map((c) => (
+                  {caches.map((c) => (
                     <li key={`${c.scope}-${c.id}`}>
-                      <span>
-                        {c.label}
-                        {c.scope === 'album' && a ? <span class="muted"> · {a.name}</span> : null}
-                      </span>
+                      <EntryName entry={c} album={a?.name} />
                       <span class="count">{c.bytes ? megabytes(c.bytes) : 'empty'}</span>
                       <Button
                         size="sm"
@@ -235,6 +248,7 @@ export function SettingsDialog() {
               <p class="set-hint">
                 Clearing preserves recovery copies, edited files and files whose ownership cannot be verified.
               </p>
+              {histories.length ? <Histories histories={histories} album={a?.name} /> : null}
               {usage.retention ? (
                 <RetainedWork retention={usage.retention} />
               ) : (
@@ -247,6 +261,39 @@ export function SettingsDialog() {
         </section>
       </div>
     </dialog>
+  )
+}
+
+function EntryName({ entry: c, album }: { entry: Entry; album: string | undefined }) {
+  return (
+    <span>
+      {c.label}
+      {c.scope === 'album' && album ? <span class="muted"> · {album}</span> : null}
+    </span>
+  )
+}
+
+function Histories({ histories, album }: { histories: Entry[]; album: string | undefined }) {
+  const total = histories.reduce((n, c) => n + c.bytes, 0)
+  return (
+    <section class="set-retention set-history" aria-labelledby="album-history-title">
+      <h4 id="album-history-title">
+        Album history <span class="count">{total ? megabytes(total) : 'empty'}</span>
+      </h4>
+      <ul class="set-caches set-caches--sizes">
+        {histories.map((c) => (
+          <li key={`${c.scope}-${c.id}`}>
+            <EntryName entry={c} album={album} />
+            <span class="count">{c.bytes ? megabytes(c.bytes) : 'empty'}</span>
+          </li>
+        ))}
+      </ul>
+      <p class="set-hint">
+        Each delivery and project save keeps the files it replaced, so it can be undone. Album Studio never removes them
+        on its own. The prune-history command removes all but the newest three of each; a button for it comes with the
+        next engine update.
+      </p>
+    </section>
   )
 }
 

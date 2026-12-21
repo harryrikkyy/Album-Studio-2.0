@@ -1256,6 +1256,8 @@
 .set-storage-usage { display: flex; flex-wrap: wrap; gap: var(--sp-5) var(--sp-8); font-size: var(--fs-12); }
 .set-storage-usage dt { color: var(--ink-3); margin-bottom: var(--sp-2); }
 .set-storage-usage dd { margin: 0; font-variant-numeric: tabular-nums; }
+.set-history .set-caches { align-self: stretch; }
+.set-caches--sizes li { grid-template-columns: minmax(0, 1fr) auto; }
 .set-retention-warning { background: var(--warn-soft); color: var(--ink); padding: var(--sp-3) var(--sp-4); border-radius: var(--r-1); font-size: var(--fs-12); line-height: 1.5; }
 
 /* Sign-in: the window before the app opens */
