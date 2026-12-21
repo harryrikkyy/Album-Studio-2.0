@@ -1243,10 +1243,14 @@ async function deliveryHistoryUsage(paths) {
 /**
  * Removes all but the newest `keep` committed deliveries from the history, under the lock every
  * delivery takes. Restored, unknown and modified histories stay.
+ * Only deliveries this album made can go: several albums, or a copy of one, can share an output
+ * folder, and `albumFile` is the project file each delivery's journal names.
  * @param {Record<string, string>} paths
- * @param {{ keep?: number }} [options]
+ * @param {{ albumFile: string, keep?: number }} options
  */
-async function pruneDeliveryHistory(paths, { keep = 3 } = {}) {
+async function pruneDeliveryHistory(paths, { albumFile, keep = 3 }) {
+  if (typeof albumFile !== 'string' || !path.isAbsolute(albumFile))
+    throw new Error("Removing delivery history requires the album's project file.")
   const context = await contextOf(paths)
   return locked(context, () =>
     pruneHistories(
@@ -1256,6 +1260,7 @@ async function pruneDeliveryHistory(paths, { keep = 3 } = {}) {
         // The same identity checks recovery makes: this album, and the stage this history was.
         if (!STAGE.test(name)) throw new Error('Its name is not a delivery stage name.')
         validateJournal(context, path.join(context.metadata, name), journal, undefined)
+        if (journal.albumFile !== albumFile) throw new Error('It belongs to another album.')
         if (journal.phase !== 'committed') return { committed: false, time: 0 }
         await validateStage(dir, journal)
         const marker = await fs.promises.lstat(path.join(dir, JOURNAL), { bigint: true })

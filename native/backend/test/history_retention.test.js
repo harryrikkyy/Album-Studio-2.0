@@ -59,7 +59,7 @@ async function delivered(t, count) {
     fs.utimesSync(path.join(history, 'journal.json'), seconds, seconds)
     histories.push(history)
   }
-  return { paths, root: path.join(metadata, 'delivery-history'), histories }
+  return { paths, albumFile, root: path.join(metadata, 'delivery-history'), histories }
 }
 
 /**
@@ -87,7 +87,7 @@ test('delivery: removes all but the newest three committed histories, and keeps 
   const d = await crowded(t)
   const before = await deliveryHistoryUsage(d.paths)
   assert.equal(before.histories, 8)
-  const result = await pruneDeliveryHistory(d.paths)
+  const result = await pruneDeliveryHistory(d.paths, { albumFile: d.albumFile })
   assert.deepEqual(result.removed.sort(), d.names.slice(0, 2).sort())
   assert.deepEqual(fs.readdirSync(d.root).sort(), [...d.names.slice(2), d.modified, d.restored, d.unknown].sort())
   const reasons = Object.fromEntries(result.kept.map((k) => [k.name, k.reason]))
@@ -98,12 +98,12 @@ test('delivery: removes all but the newest three committed histories, and keeps 
   assert.equal(after.histories, 6)
   assert.ok(after.bytes < before.bytes)
   // Run again: nothing more goes.
-  assert.deepEqual((await pruneDeliveryHistory(d.paths)).removed, [])
+  assert.deepEqual((await pruneDeliveryHistory(d.paths, { albumFile: d.albumFile })).removed, [])
 })
 
 test('delivery: keep 0 removes every committed history and only those', async (t) => {
   const d = await crowded(t)
-  const result = await pruneDeliveryHistory(d.paths, { keep: 0 })
+  const result = await pruneDeliveryHistory(d.paths, { albumFile: d.albumFile, keep: 0 })
   assert.deepEqual(result.removed.sort(), [...d.names].sort())
   assert.deepEqual(fs.readdirSync(d.root).sort(), [d.modified, d.restored, d.unknown].sort())
 })
@@ -119,7 +119,7 @@ test('delivery: a history edited after its first check is checked again, renamed
       fs.appendFileSync(path.join(to, 'prepared-1'), 'edited between the checks')
     }
   })
-  const result = await pruneDeliveryHistory(d.paths)
+  const result = await pruneDeliveryHistory(d.paths, { albumFile: d.albumFile })
   t.mock.restoreAll()
   assert.ok(edited)
   assert.ok(fs.existsSync(path.join(d.root, edited)), 'the edited history is back under its own name')
@@ -138,7 +138,7 @@ test('delivery: an interrupted removal is finished by the next one', async (t) =
       throw Object.assign(new Error('the Mac went to sleep'), { code: 'EIO' })
     return unlink(file)
   })
-  const first = await pruneDeliveryHistory(d.paths)
+  const first = await pruneDeliveryHistory(d.paths, { albumFile: d.albumFile })
   t.mock.restoreAll()
   assert.deepEqual(first.removed, [])
   const partial = fs.readdirSync(d.root).filter((name) => name.startsWith(REMOVING))
@@ -151,7 +151,7 @@ test('delivery: an interrupted removal is finished by the next one', async (t) =
   )
   for (const name of partial) assert.match(first.kept.find((k) => k.name === name)?.reason ?? '', /went to sleep/)
   assert.ok(fs.readdirSync(path.join(d.root, REMOVING + d.names[0])).length > 1, 'the removal stopped part way')
-  const result = await pruneDeliveryHistory(d.paths)
+  const result = await pruneDeliveryHistory(d.paths, { albumFile: d.albumFile })
   assert.deepEqual(result.removed.sort(), d.names.slice(0, 2).sort())
   assert.ok(!result.kept.some((k) => k.name.startsWith(REMOVING)), 'a finished removal is not reported as kept')
   assert.ok(!fs.readdirSync(d.root).some((name) => name.startsWith(REMOVING)))
@@ -173,7 +173,7 @@ test('delivery: a forged journal and a hand copy of a history are kept, never co
   )
   const copy = path.join(d.root, 'delivery-copyaa')
   fs.cpSync(d.histories[0], copy, { recursive: true, preserveTimestamps: true })
-  const result = await pruneDeliveryHistory(d.paths, { keep: 0 })
+  const result = await pruneDeliveryHistory(d.paths, { albumFile: d.albumFile, keep: 0 })
   assert.deepEqual(result.removed, [path.basename(d.histories[0])])
   const reasons = Object.fromEntries(result.kept.map((k) => [k.name, k.reason]))
   assert.match(reasons['delivery-forged'], /Invalid delivery recovery journal/)
@@ -182,12 +182,22 @@ test('delivery: a forged journal and a hand copy of a history are kept, never co
   assert.ok(fs.existsSync(copy) && fs.existsSync(forged))
 })
 
+test('delivery: removal names the album whose deliveries may go, and refuses without one', async (t) => {
+  const d = await delivered(t, 2)
+  for (const albumFile of [undefined, 'project.json'])
+    await assert.rejects(
+      pruneDeliveryHistory(d.paths, /** @type {any} */ ({ albumFile, keep: 0 })),
+      /requires the album's project file/,
+    )
+  assert.equal(fs.readdirSync(d.root).length, 2)
+})
+
 test('delivery: removal waits for no one; it refuses while another process holds the album lock', async (t) => {
   const d = await crowded(t)
   const lock = path.join(path.dirname(d.root), '.delivery.lock')
   // A live holder: this process's parent, which outlives the test.
   fs.writeFileSync(lock, JSON.stringify({ pid: process.ppid, token: 'f'.repeat(32) }), { mode: 0o600 })
-  await assert.rejects(pruneDeliveryHistory(d.paths), /in progress|lock/i)
+  await assert.rejects(pruneDeliveryHistory(d.paths, { albumFile: d.albumFile }), /in progress|lock/i)
   assert.equal(fs.readdirSync(d.root).length, 8, 'nothing was removed')
   fs.rmSync(lock)
 })

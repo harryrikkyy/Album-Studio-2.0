@@ -78,7 +78,9 @@ async function pruneAlbumHistory(album, { keep = 3 } = {}) {
         if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return null
         throw error
       })
-      const deliveries = output ? await pruneDeliveryHistory(delivery, { keep }) : { removed: [], kept: [] }
+      const deliveries = output
+        ? await pruneDeliveryHistory(delivery, { albumFile: file, keep })
+        : { removed: [], kept: [] }
       return { project, delivery: deliveries }
     },
     { kind: 'history removal' },

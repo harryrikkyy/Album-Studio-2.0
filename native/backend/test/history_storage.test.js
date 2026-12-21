@@ -197,6 +197,23 @@ test('removal: another operation meanwhile is told the album is busy removing hi
   assert.match(String(refusal), /busy in another history removal operation/)
 })
 
+test("removal: a copy of the album's project, sharing its output folder, can't remove its deliveries", async (t) => {
+  const a = await album(t, { saves: 1, deliveries: 4 })
+  // A backup copy of the project in a folder of the same name, still pointing at the same outputs.
+  const copy = path.join(a.root, 'Backup', 'Album')
+  fs.mkdirSync(copy, { recursive: true })
+  fs.copyFileSync(a.file, path.join(copy, 'project.json'))
+  const result = await pruneAlbumHistory(copy, { keep: 0 })
+  assert.deepEqual(result.delivery.removed, [])
+  assert.deepEqual(names(a.deliveryRoot), [...a.deliveries].sort())
+  assert.deepEqual(
+    result.delivery.kept.map((/** @type {{ reason: string }} */ k) => k.reason),
+    a.deliveries.map(() => 'It belongs to another album.'),
+  )
+  // The album itself still can.
+  assert.equal((await pruneAlbumHistory(a.proj, { keep: 0 })).delivery.removed.length, 4)
+})
+
 // ── The prune-history command ───────────────────────────────────────────────
 
 const command = require('../../../scripts/prune-history')
