@@ -14,6 +14,7 @@
     "test:shared": "node --test test/*.test.js",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-lines=92 --test-coverage-branches=90 test/*.test.js",
     "test:strict": "npm run check:architecture && npm run test:coverage && npm --prefix native/backend run test:coverage && npm --prefix native/ui run test:coverage",
+    "test:rules": "npm --prefix test/rules test",
     "lint": "npm run lint:eslint",
     "lint:eslint": "eslint --max-warnings 0 eslint.config.mjs src test server scripts bench native",
     "format": "prettier --write .",

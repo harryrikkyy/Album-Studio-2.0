@@ -171,3 +171,31 @@ jobs:
       - name: Fetch checksum-verified corpus and run actual decoder/compositor oracles
         working-directory: native/photocraft
         run: cargo xtask test-corpus
+
+  rules:
+    name: Firestore security rules (local emulator)
+    # Ubuntu is enough: the rules don't touch the app. The emulator runs the offline demo project
+    # `demo-album-studio`, so nothing here can reach Creative Hubb's Firebase project.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.23.3'
+          cache: npm
+          cache-dependency-path: test/rules/package-lock.json
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install the rule-test packages
+        run: npm ci --prefix test/rules
+      - name: Allow and deny matrix against the emulator; reject any skipped test
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:rules | tee rules.tap
+          grep -qx '# skipped 0' rules.tap
