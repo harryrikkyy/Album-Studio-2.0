@@ -176,8 +176,8 @@ drawn is checked: run the suite before and after, and compare the folders.
 
 ## Removing old album history
 
-Each delivery and project save keeps the files it replaced, so it can be undone, and Album Studio
-never removes them on its own. Settings shows how much space they take. To remove all but the newest
+Each delivery and project save keeps the files it replaced, for recovery, and Album Studio never
+removes them on its own. Settings shows how much space they take. To remove all but the newest
 three committed ones of each:
 
 ```bash
@@ -185,8 +185,8 @@ npm run history:prune -- "/path/to/album folder" --dry-run
 ```
 
 Without `--dry-run` it removes them; `--keep N` keeps a different number. Each history is checked
-the way recovery checks it before anything goes, and a rolled-back, edited or unknown one stays,
-with its reason printed. The command takes the album's lease, so it stops with "busy" while Album
+the way recovery checks it before anything goes, and a delivery must name this album's project
+file; a rolled-back, edited, unknown or other album's one stays, with its reason printed. The command takes the album's lease, so it stops with "busy" while Album
 Studio is editing, rendering or delivering that album. Settings gets a button for it once the engine
 is re-pinned, because `storage.clear` can only name the caches in the contract that engine embeds.
 

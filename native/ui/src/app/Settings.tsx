@@ -15,19 +15,19 @@ import { album, setTheme, stored, store, theme, toast } from '../state'
 import { Button, IconButton, Segmented } from '../ui/controls'
 import type { StorageClearParams, StorageUsage } from '../../../contracts/types'
 
-// The caches `storage.clear` can name. Anything else `storage.usage` reports, such as an album's
-// delivery and project history, is shown with its size and can't be cleared from here.
-const CLEARABLE: readonly StorageClearParams['ids'][number][] = [
-  'templates',
-  'raw-previews',
-  'lab-thumbs',
-  'picks',
-  'raw',
-  'adjusted',
-]
-const clearable = (id: string): id is StorageClearParams['ids'][number] => (CLEARABLE as readonly string[]).includes(id)
+// The caches `storage.clear` can name, by the contract's own list. Anything else `storage.usage`
+// reports, such as an album's delivery and project history, is shown with its size only.
+type ClearId = StorageClearParams['ids'][number]
+const clearable = (id: string): id is ClearId => {
+  try {
+    validateDefinition('StorageClearParams', { ids: [id] })
+    return true
+  } catch {
+    return false
+  }
+}
 type Entry = StorageUsage['caches'][number]
-type Clearable = Entry & { id: StorageClearParams['ids'][number] }
+type Clearable = Entry & { id: ClearId }
 
 const open = signal(false)
 export const openSettings = () => {
@@ -289,9 +289,8 @@ function Histories({ histories, album }: { histories: Entry[]; album: string | u
         ))}
       </ul>
       <p class="set-hint">
-        Each delivery and project save keeps the files it replaced, so it can be undone. Album Studio never removes them
-        on its own. The prune-history command removes all but the newest three of each; a button for it comes with the
-        next engine update.
+        Each delivery and project save keeps the files it replaced, for recovery, and Album Studio never removes them on
+        its own. Removing older ones from here comes with the next engine update.
       </p>
     </section>
   )

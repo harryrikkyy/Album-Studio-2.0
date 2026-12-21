@@ -222,6 +222,24 @@ test('removal: another operation meanwhile is told the album is busy removing hi
   assert.match(String(refusal), /busy in another history removal operation/)
 })
 
+test('removal: a lease lost while deliveries are removed stops it, and the delivery keeps its name', async (t) => {
+  const a = await album(t, { saves: 1, deliveries: 5 })
+  const rename = fs.promises.rename
+  let guard = ''
+  t.mock.method(fs.promises, 'rename', async (/** @type {string} */ from, /** @type {string} */ to) => {
+    await rename(from, to)
+    // Another Album Studio starts recovering the album's lock as the first delivery is set aside.
+    if (!guard && path.basename(to).startsWith('.removing-delivery-')) {
+      guard = path.join(a.proj, `${hidden(a.proj, /^\.album-studio-project-[a-f0-9]+\.lock$/u)}.reclaim`)
+      fs.mkdirSync(guard)
+    }
+  })
+  await assert.rejects(pruneAlbumHistory(a.proj), (/** @type {any} */ error) => error.code === 'PROJECT_LOCK_LOST')
+  t.mock.restoreAll()
+  fs.rmdirSync(guard)
+  assert.deepEqual(names(a.deliveryRoot), [...a.deliveries].sort())
+})
+
 test("removal: a copy of the album's project, sharing its output folder, can't remove its deliveries", async (t) => {
   const a = await album(t, { saves: 1, deliveries: 4 })
   // A backup copy of the project in a folder of the same name, still pointing at the same outputs.

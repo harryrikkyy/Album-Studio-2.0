@@ -1249,9 +1249,11 @@ async function deliveryHistoryUsage(paths) {
  * Only deliveries this album made can go: several albums, or a copy of one, can share an output
  * folder, and `albumFile` is the project file each delivery's journal names.
  * @param {Record<string, string>} paths
- * @param {{ albumFile: string, keep?: number }} options
+ * `check`, when given, runs before each history is examined or removed; a caller holding a lease
+ * passes its check, and a failure stops the removal.
+ * @param {{ albumFile: string, keep?: number, check?: () => unknown }} options
  */
-async function pruneDeliveryHistory(paths, { albumFile, keep = 3 }) {
+async function pruneDeliveryHistory(paths, { albumFile, keep = 3, check }) {
   if (typeof albumFile !== 'string' || !path.isAbsolute(albumFile))
     throw new Error("Removing delivery history requires the album's project file.")
   const context = await contextOf(paths)
@@ -1269,7 +1271,7 @@ async function pruneDeliveryHistory(paths, { albumFile, keep = 3 }) {
         const marker = await fs.promises.lstat(path.join(dir, JOURNAL), { bigint: true })
         return { committed: true, time: Number(marker.mtimeNs) }
       },
-      { keep },
+      { keep, check },
     ),
   )
 }

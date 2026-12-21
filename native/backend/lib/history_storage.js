@@ -20,11 +20,10 @@ const HISTORIES = [
 ]
 
 /**
- * The project file and the delivery paths of the album at `album`, as an export would use them.
- * @param {string} album
+ * The project file and the delivery paths of an album, as an export would use them.
+ * @param {{ file: string, folder: string }} location the album's canonical project
  */
-async function albumHistoryPaths(album) {
-  const { file, folder } = await canonicalProject(album)
+async function albumHistoryPaths({ file, folder }) {
   const data = JSON.parse(await fs.promises.readFile(file, 'utf8'))
   const ws = (data && data.workspace) || data || {}
   return { file, delivery: deliverPaths({ name: path.basename(folder) }, outputFolder(ws, folder)) }
@@ -35,7 +34,7 @@ async function albumHistoryPaths(album) {
  * @param {string} album
  */
 async function albumHistoryUsage(album) {
-  const { file, delivery } = await albumHistoryPaths(album)
+  const { file, delivery } = await albumHistoryPaths(await canonicalProject(album))
   const [deliveries, saves] = await Promise.all([
     deliveryHistoryUsage(delivery),
     projectTransaction.projectHistoryUsage(file),
@@ -57,8 +56,9 @@ async function albumHistoryUsage(album) {
 async function pruneAlbumHistory(album, { keep = 3 } = {}) {
   return require('./project').withProjectLease(
     album,
-    async (/** @type {{ lease: import('./project_lock').ProjectLease }} */ { lease }) => {
-      const { file, delivery } = await albumHistoryPaths(album)
+    async (/** @type {{ file: string, folder: string, lease: import('./project_lock').ProjectLease }} */ held) => {
+      const { lease } = held
+      const { file, delivery } = await albumHistoryPaths(held)
       const assertOwned = () => lease.assertOwned()
       const project = await projectTransaction.pruneProjectHistory(file, { keep, assertOwned })
       await assertOwned()
@@ -68,7 +68,7 @@ async function pruneAlbumHistory(album, { keep = 3 } = {}) {
         throw error
       })
       const deliveries = output
-        ? await pruneDeliveryHistory(delivery, { albumFile: file, keep })
+        ? await pruneDeliveryHistory(delivery, { albumFile: file, keep, check: assertOwned })
         : { removed: [], kept: [] }
       return { project, delivery: deliveries }
     },
