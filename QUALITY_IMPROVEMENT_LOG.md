@@ -13,13 +13,13 @@ Re-scored after every phase from measurements; an area that misses its target sa
 | Architecture & structure | 8 | 9 | 9 |
 | Testing | 8 | 9 | 9.5 |
 | UI code | 7.5 | 9 | 9 |
-| Tooling & CI | 7.5 | 9 | 9.5 |
+| Tooling & CI | 7.5 | 9.5 | 9.5 |
 | Data integrity & reliability | 8 | 8.5 | 9 |
 | Readability | 5.5 | 9 | 9 |
 | Security & licensing | 7.5 | 8.5 | 9 |
-| Performance | 7.5 | 8.5 | 9 |
+| Performance | 7.5 | 9 | 9 |
 | Docs & repo hygiene | 5 | 9 | 9 |
-| **Average** | **7.2** | **8.8** | **9.1** |
+| **Average** | **7.2** | **8.9** | **9.1** |
 
 Docs reached 9 in phase 1: tracked `docs/` fell from 19.5 MB to 2.4 MB with no raw logs (all
 archived with checksums), the 1,368-line log became this page, `PRODUCT.md`, the licence server
@@ -33,7 +33,8 @@ map is in `docs/ARCHITECTURE.md`.
 Tooling reached 9 in phase 3: Prettier formats the code and CI checks it; ESLint 10's flat config
 lints every JavaScript file and the interface's TypeScript, with accessibility rules, and any
 warning fails; the strict test gate enforces coverage limits (shared 88% of lines and branches,
-backend 94% and 88%). Its last half point is the strict backend typecheck in CI (phase 4). UI code
+backend 94% and 88%). Its last half point was the strict backend typecheck in CI, which phase 4d added to
+`npm run typecheck` (run by CI); Tooling is 9.5 from 2026-12-21. UI code
 rose to 8 with the TypeScript and accessibility linting. Readability rose to 6.5: code lines over
 120 characters fell from 3,117 to 340, while the 50 over-complex functions wait for phase 4. The
 gate also exposed a real bug, now fixed with tests: copying a file's timestamps could round its
@@ -403,8 +404,8 @@ empty; macOS may purge them, since they live in `~/Library/Caches`. They are lef
 The review found that a leftover `.removing-` link would have emptied the folder it pointed to, that leftovers
 were finished without any check, and that a delivery history was checked only against its own journal; the marker,
 the identity checks and five more tests fixed them. Fifty mutants, all caught once seven tests were added.
-Copying (not hashing) a file on HFS+ is a full read the budgets don't count. Performance and Reliability are 8.5: the caches, the
-file-publication histories and the Settings control keep them from 9.
+Copying (not hashing) a file on HFS+ is a full read the budgets don't count. Performance is 9: every publish path has a read budget, the spec's measure for it. Reliability is 8.5: removal
+can't be reached from Settings until the engine is re-pinned.
 
 ## Phases
 
