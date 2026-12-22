@@ -87,10 +87,10 @@ Separate jobs reduce the disk pressure of combined release/dev/corpus targets:
 - The engine's checksum-pinned real-file decoder/compositor corpus, fetched and tested through
   its existing `cargo xtask test-corpus` gate.
 
-The integration job installs Poppler 26.10.0, pinned to the homebrew-core formula that published
-its bottles and checked by hash, and fails unless `pdftoppm` reports that version. 26.12.0 renders
-one CMYK patch of the oracle as 177,57,26 instead of 177,57,8 from byte-identical PDFs, so moving
-Poppler is a deliberate change that re-checks the oracle. It independently renders real
+The integration job installs Poppler and renders through Homebrew's little-cms2 2.19.1 bottle,
+checked by hash, and fails unless the renderer loads that library. little-cms2 2.20 renders one
+CMYK patch of the oracle as 177,57,26 instead of 177,57,8 from byte-identical PDFs, with any
+Poppler version, so moving little-cms2 is a deliberate change that re-checks the oracle. It independently renders real
 ICCBased PDF streams with an explicit sRGB display profile. This is a synthetic pixel oracle;
 an actual print-lab specification, printed sample and broader document corpus remain required.
 

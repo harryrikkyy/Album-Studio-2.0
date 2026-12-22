@@ -79,24 +79,31 @@ jobs:
       - name: Build pinned shell and real CLI
         run: node native/scripts/engine.mjs build
 
-      # Poppler is pinned because the colour oracle's expected values are exact: 26.12.0 renders
-      # one CMYK patch differently (177,57,26 against 177,57,8) from 26.10.0, with byte-identical
-      # PDFs. The formula comes from the homebrew-core commit that published the 26.10.0 bottles,
-      # checked by hash, and installs that bottle from Homebrew's own registry.
-      - name: Install independent PDF colour verifier (Poppler 26.10.0, pinned)
+      # little-cms2 2.20 (macOS image 20261215 on) converts one CMYK patch of the colour oracle
+      # to 177,57,26 where 2.19.1 and sharp give 177,57,8, whatever the Poppler version. Until
+      # that change is understood, the oracle renders through Homebrew's 2.19.1 Sequoia bottle,
+      # checked by hash, and the step fails unless the renderer loads that library.
+      - name: Install independent PDF colour verifier (Poppler, with little-cms2 2.19.1)
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
-          HOMEBREW_NO_INSTALL_UPGRADE: '1'
-          POPPLER_FORMULA: https://raw.githubusercontent.com/Homebrew/homebrew-core/da56516481053b9ae22336205b74571a1eb41d11/Formula/p/poppler.rb
-          POPPLER_FORMULA_SHA256: d665f018ff60fa8bb9e308d77d7831a325f9221599d672c3008b4de369665711
+          LCMS_BOTTLE_SHA256: f68c3c93b9ee63891388f6485b27c5bc2605638df36b4806bdc52f0636e8254b
         run: |
-          brew tap-new --no-git album-studio/pinned
-          formula="$(brew --repository album-studio/pinned)/Formula/poppler.rb"
-          curl -fsSL "$POPPLER_FORMULA" -o "$formula"
-          echo "$POPPLER_FORMULA_SHA256  $formula" | shasum -a 256 -c -
-          brew install album-studio/pinned/poppler
-          pdftoppm -v 2>&1 | tee "$RUNNER_TEMP/pdftoppm-version.txt"
-          grep -q 'pdftoppm version 26.10.0' "$RUNNER_TEMP/pdftoppm-version.txt"
+          brew install poppler
+          token=$(curl -fsS "https://ghcr.io/token?scope=repository:homebrew/core/little-cms2:pull" |
+            python3 -c 'import sys, json; print(json.load(sys.stdin)["token"])')
+          bottle="$RUNNER_TEMP/little-cms2-2.19.1.tar.gz"
+          curl -fsSL -H "Authorization: Bearer $token" -o "$bottle" \
+            "https://ghcr.io/v2/homebrew/core/little-cms2/blobs/sha256:$LCMS_BOTTLE_SHA256"
+          echo "$LCMS_BOTTLE_SHA256  $bottle" | shasum -a 256 -c -
+          tar -xzf "$bottle" -C "$RUNNER_TEMP"
+          lib="$RUNNER_TEMP/little-cms2/2.19.1/lib"
+          wrapper="$RUNNER_TEMP/pdftoppm-lcms-2.19.1"
+          printf '#!/bin/sh\nDYLD_LIBRARY_PATH=%s exec pdftoppm "$@"\n' "$lib" > "$wrapper"
+          chmod +x "$wrapper"
+          "$wrapper" -v
+          DYLD_LIBRARY_PATH="$lib" DYLD_PRINT_LIBRARIES=1 pdftoppm -v 2>&1 | tee "$RUNNER_TEMP/dyld.txt" | grep -i lcms
+          grep -q "$lib/liblcms2.2.dylib" "$RUNNER_TEMP/dyld.txt"
+          echo "ALBUM_STUDIO_PDFTOPPM=$wrapper" >> "$GITHUB_ENV"
 
       - name: Test all Node suites with coverage limits; reject any skipped real-engine tests
         shell: bash
